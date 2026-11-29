@@ -12,8 +12,8 @@
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Platform.ARM64.props" />
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.Default.props" />
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.props" />
-  <Import Condition="'$(Platform)'=='x64'" Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
   <Import Sdk="Mile.Uefi" Project="Mile.Uefi.props" />
+  <Import Project="..\Mobility.Core.Foundation\Mobility.Core.Foundation.props" />
   <ItemGroup>
     <None Include="Mobility.Core.props" />
   </ItemGroup>
@@ -25,41 +25,18 @@
   <ItemGroup>
     <ClCompile Include="microui.c" />
     <ClCompile Include="Mile.Mobility.Utilities.Memory.Unstaged.c" />
-    <ClCompile Include="Mobility.BitmapFont.LaffStd.c" />
     <ClCompile Include="Mobility.Console.Core.c" />
     <ClCompile Include="Mobility.Memory.SmallHeap.c" />
     <ClCompile Include="Mobility.Runtime.Core.c" />
-    <ClCompile Include="Mobility.Unicode.Core.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="microui.h" />
     <ClInclude Include="Mile.Mobility.Utilities.Memory.Unstaged.h" />
-    <ClInclude Include="Mobility.BitmapFont.LaffStd.h" />
     <ClInclude Include="Mobility.Console.Core.h" />
-    <ClInclude Include="Mobility.Graphics.Core.h" />
     <ClInclude Include="Mobility.Memory.SmallHeap.h" />
     <ClInclude Include="Mobility.Platform.Interface.h" />
     <ClInclude Include="Mobility.Runtime.Core.h" />
-    <ClInclude Include="Mobility.Platform.x64.h" />
-    <ClInclude Include="Mobility.Unicode.Core.h" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include="Mobility.Platform.x64.c" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="Mobility.Platform.x64.Assembly.asm" />
-  </ItemGroup>
-  <Target Name="MobilityCoreBuildAssemblySource" BeforeTargets="_MASM;_MARMASM">
-    <ItemGroup Condition="'$(Platform)' == 'x64'">
-      <MASM Include="Mobility.Platform.x64.Assembly.asm" />
-    </ItemGroup>
-  </Target>
-  <Target Name="MobilityCoreBuildCSource" BeforeTargets="BeforeClCompile">
-    <ItemGroup Condition="'$(Platform)' == 'x64'">
-      <ClCompile Include="Mobility.Platform.x64.c" />
-    </ItemGroup>
-  </Target>
   <Import Sdk="Mile.Uefi" Project="Mile.Uefi.targets" />
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.targets" />
-  <Import Condition="'$(Platform)'=='x64'" Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
 </Project>

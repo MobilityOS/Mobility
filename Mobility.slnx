@@ -5,6 +5,7 @@
   </Configurations>
   <Project Path="Mobility.Alice.Windows/Mobility.Alice.Windows.vcxproj" Id="f00ddc46-d78a-4225-b5ea-da2f1de1f47c" />
   <Project Path="Mobility.Alice/Mobility.Alice.vcxproj" Id="d0918042-bc5f-474a-9561-47212a324182" />
+  <Project Path="Mobility.Core.Foundation/Mobility.Core.Foundation.vcxproj" Id="2694149e-84b7-42f0-aabb-ef7e3211fae0" />
   <Project Path="Mobility.Core.HyperV/Mobility.Core.HyperV.vcxproj" Id="8c93371f-b0b1-42c4-9d2c-1129387b3126">
     <Platform Project="x64" />
     <Build Solution="*|ARM64" Project="false" />

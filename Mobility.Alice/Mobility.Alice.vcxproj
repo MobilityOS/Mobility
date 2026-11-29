@@ -13,6 +13,7 @@
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.Default.props" />
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.props" />
   <Import Sdk="Mile.Uefi" Project="Mile.Uefi.props" />
+  <Import Project="..\Mobility.Core.Foundation\Mobility.Core.Foundation.props" />
   <ItemGroup>
     <None Include="Mobility.Alice.props" />
   </ItemGroup>
