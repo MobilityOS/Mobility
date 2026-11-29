@@ -248,7 +248,7 @@ MO_EXTERN_C MO_VOID MOAPI MoConsoleCoreWriteString(
         MO_WIDE_CHAR CurrentCharacter = MO_UNICODE_NULL;
         MO_INT32 BytesParsed = MoUnicodeCoreParseUcs2FromUtf8(
             &CurrentCharacter,
-            (PMO_CHAR)(String + i),
+            String + i,
             StringLength - i);
         if (BytesParsed == 0)
         {

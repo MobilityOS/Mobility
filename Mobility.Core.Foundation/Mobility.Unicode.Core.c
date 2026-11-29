@@ -24,7 +24,7 @@
 */
 static MO_INT32 Utf8ToCodePoint(
     _Mo_Out_ PMO_UINT32 Destination,
-    _Mo_In_ PMO_CHAR Source,
+    _Mo_In_ PMO_CONSTANT_CHAR Source,
     _Mo_In_ MO_UINTN SourceLength)
 {
     if (!Source || !SourceLength)
@@ -179,7 +179,7 @@ static MO_INT32 CodePointToUtf8(
 
 MO_EXTERN_C MO_INT32 MOAPI MoUnicodeCoreParseUcs2FromUtf8(
     _Mo_Out_Opt_ PMO_WIDE_CHAR Destination,
-    _Mo_In_ PMO_CHAR Source,
+    _Mo_In_ PMO_CONSTANT_CHAR Source,
     _Mo_In_ MO_UINTN SourceLength)
 {
     MO_UINT32 Character;
