@@ -102,14 +102,11 @@ MoPlatformSwitchToNewStack PROC
     and rcx, -16
     lea rsp, [rcx - 20h]
 
-    ; Terminate the previous stack frame chain and clear parameter registers.
+    ; Terminate the previous stack frame chain.
     xor ebp, ebp
-    mov rax, rdx
-    xor ecx, ecx
-    xor edx, edx
 
     ; Call the function.
-    call rax
+    call rdx
 
     ; If the function returns, we halt because the stack has been switched
     ; and we cannot return to the original caller.

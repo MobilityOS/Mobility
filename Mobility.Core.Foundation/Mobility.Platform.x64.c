@@ -92,31 +92,43 @@ MO_EXTERN_C MO_VOID MOAPI MoPlatformReadCpuid(
 MO_EXTERN_C MO_UINT64 MOAPI MoPlatformReadMsr(
     _Mo_In_ MO_UINT32 Index)
 {
-    return __readmsr(Index);
+    MoMileCompilerBarrier();
+    MO_UINT64 Result = __readmsr(Index);
+    MoMileCompilerBarrier();
+    return Result;
 }
 
 MO_EXTERN_C MO_VOID MOAPI MoPlatformWriteMsr(
     _Mo_In_ MO_UINT32 Index,
     _Mo_In_ MO_UINT64 Value)
 {
+    MoMileCompilerBarrier();
     __writemsr(Index, Value);
+    MoMileCompilerBarrier();
 }
 
 MO_EXTERN_C MO_UINT64 MOAPI MoPlatformReadCr3(MO_VOID)
 {
-    return __readcr3();
+    MoMileCompilerBarrier();
+    MO_UINT64 Result = __readcr3();
+    MoMileCompilerBarrier();
+    return Result;
 }
 
 MO_EXTERN_C MO_VOID MOAPI MoPlatformWriteCr3(
     _Mo_In_ MO_UINT64 Value)
 {
+    MoMileCompilerBarrier();
     __writecr3(Value);
+    MoMileCompilerBarrier();
 }
 
 MO_EXTERN_C MO_VOID MOAPI MoPlatformLoadInterruptDescriptorTable(
     _Mo_In_ PMO_PLATFORM_X64_PSEUDO_DESCRIPTOR Descriptor)
 {
+    MoMileCompilerBarrier();
     __lidt(Descriptor);
+    MoMileCompilerBarrier();
 }
 
 MO_EXTERN_C MO_UINT8 MOAPI MoPlatformReadIoPort8(
@@ -273,6 +285,18 @@ MO_EXTERN_C MO_RESULT MOAPI MoPlatformSerialPortInitialize(
                 return MO_RESULT_ERROR_OUT_OF_BOUNDS;
             }
             ++Divisor;
+        }
+    }
+
+    // Check if the serial port exists via the Line Status Register (LSR).
+    // Reading 0xFF indicates an unpopulated I/O port (floating bus).
+    {
+        MO_PLATFORM_X64_SERIAL_PORT_REGISTER Register;
+        Register.RawData = MoPlatformReadIoPort8(
+            Base + MO_PLATFORM_X64_SERIAL_PORT_LSR_OFFSET);
+        if (MO_UINT8_MAX == Register.RawData)
+        {
+            return MO_RESULT_ERROR_NO_INTERFACE;
         }
     }
 
@@ -502,7 +526,7 @@ MO_EXTERN_C MO_RESULT MOAPI MoPlatformSerialPortWrite(
         {
             // If the Transmitter Holding Register Empty (THRE) bit is set, the
             // serial port is ready to transmit data.
-            break; 
+            break;
         }
         MoPlatformPause();
     }
