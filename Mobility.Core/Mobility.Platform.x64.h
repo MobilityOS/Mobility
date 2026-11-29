@@ -110,6 +110,7 @@ typedef union _MO_PLATFORM_X64_SEGMENT_DESCRIPTOR
     };
     MO_UINT64 RawData;
 } MO_PLATFORM_X64_SEGMENT_DESCRIPTOR, *PMO_PLATFORM_X64_SEGMENT_DESCRIPTOR;
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_SEGMENT_DESCRIPTOR) == 8);
 
 /*
  * @remark Intel(R) 64 and IA-32 Architectures Software Developer's Manual
@@ -198,10 +199,11 @@ typedef union _MO_PLATFORM_X64_SYSTEM_SEGMENT_DESCRIPTOR
     };
     MO_UINT64 RawData[2];
 } MO_PLATFORM_X64_SYSTEM_SEGMENT_DESCRIPTOR, *PMO_PLATFORM_X64_SYSTEM_SEGMENT_DESCRIPTOR;
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_SYSTEM_SEGMENT_DESCRIPTOR) == 16);
 
 #pragma pack(push, MO_PLATFORM_X64_TASK_STATE_SEGMENT_PRAGMA_PACK, 4)
 /**
- * @brief The definition of 64-Bit TSS Descriptor.
+ * @brief The definition of 64-Bit Task-State Segment (TSS).
  * @remark For more information, see these references:
  *         - Intel(R) 64 and IA-32 Architectures Software Developer's Manual
  *           (December 2023)
@@ -243,6 +245,7 @@ typedef struct _MO_PLATFORM_X64_TASK_STATE_SEGMENT
     MO_UINT16 IoMapBaseAddress;
 } MO_PLATFORM_X64_TASK_STATE_SEGMENT, *PMO_PLATFORM_X64_TASK_STATE_SEGMENT;
 #pragma pack(pop, MO_PLATFORM_X64_TASK_STATE_SEGMENT_PRAGMA_PACK)
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_TASK_STATE_SEGMENT) == 104);
 
 /*
  * @remark Intel(R) 64 and IA-32 Architectures Software Developer's Manual
@@ -289,8 +292,8 @@ typedef union _MO_PLATFORM_X64_IDT_GATE_DESCRIPTOR
          */
         MO_UINT8 Reserved0 : 5;
         /**
-        * @brief Type field (MO_PLATFORM_X64_GATE_DESCRIPTOR_TYPE_*)
-        */
+         * @brief Type field (MO_PLATFORM_X64_GATE_DESCRIPTOR_TYPE_*)
+         */
         MO_UINT8 Type : 4;
         /**
          * @brief Must be zero
@@ -319,6 +322,7 @@ typedef union _MO_PLATFORM_X64_IDT_GATE_DESCRIPTOR
     };
     MO_UINT64 RawData[2];
 } MO_PLATFORM_X64_IDT_GATE_DESCRIPTOR, *PMO_PLATFORM_X64_IDT_GATE_DESCRIPTOR;
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_IDT_GATE_DESCRIPTOR) == 16);
 
 #pragma pack(push, MO_PLATFORM_X64_PSEUDO_DESCRIPTOR_PRAGMA_PACK, 1)
 /**
@@ -335,7 +339,7 @@ typedef struct _MO_PLATFORM_X64_PSEUDO_DESCRIPTOR
     /**
      * @brief The size of the table in bytes subtracted by 1. This subtraction
      *        occurs because the maximum value of this field is 65535, while the
-     *        GDT and IDT an be up to 65536 bytes in length. Further, no GDT or
+     *        GDT and IDT can be up to 65536 bytes in length. Further, no GDT or
      *        IDT can have a size of 0 bytes.
      */
     MO_UINT16 Limit;
@@ -346,6 +350,7 @@ typedef struct _MO_PLATFORM_X64_PSEUDO_DESCRIPTOR
     MO_UINT64 Base;
 } MO_PLATFORM_X64_PSEUDO_DESCRIPTOR, *PMO_PLATFORM_X64_PSEUDO_DESCRIPTOR;
 #pragma pack(pop, MO_PLATFORM_X64_PSEUDO_DESCRIPTOR_PRAGMA_PACK)
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_PSEUDO_DESCRIPTOR) == 10);
 
 /**
  * @brief The definition of Page-Directory Entries that maps a page.
@@ -355,6 +360,12 @@ typedef struct _MO_PLATFORM_X64_PSEUDO_DESCRIPTOR
  *             Volume 3 (3A, 3B, 3C, & 3D): System Programming Guide
  *               4.5.4 Linear-Address Translation with 4-Level Paging and
  *               5-Level Paging
+ *                 Table 4-16. Format of a Page-Directory-Pointer-Table Entry
+ *                 (PDPTE) that Maps a 1-GByte Page
+ *                 Table 4-18. Format of a Page-Directory Entry that Maps a
+ *                 2-MByte Page
+ *                 Table 4-20. Format of a Page-Table Entry that Maps a 4-KByte
+ *                 Page
  */
 typedef union _MO_PLATFORM_X64_PAGE_TABLE_ENTRY
 {
@@ -399,7 +410,7 @@ typedef union _MO_PLATFORM_X64_PAGE_TABLE_ENTRY
          */
         MO_UINT64 Reserved0 : 1;
         /**
-         * @brief Global; if CR4.PGE= 1, determines whether the translation is
+         * @brief Global; if CR4.PGE = 1, determines whether the translation is
          *        global; ignored otherwise
          */
         MO_UINT64 G : 1;
@@ -421,13 +432,13 @@ typedef union _MO_PLATFORM_X64_PAGE_TABLE_ENTRY
          */
         MO_UINT64 Reserved3 : 7;
         /**
-         * @brief Protection key; if CR4.PKE= 1 or CR4.PKS= 1, this may control
-         *        the page's access rights (see Section 4.6.2); otherwise, it is
-         *        ignored and not used to control access rights.
+         * @brief Protection key; if CR4.PKE = 1 or CR4.PKS = 1, this may
+         *        control the page's access rights (see Section 4.6.2);
+         *        otherwise, it is ignored and not used to control access rights.
          */
         MO_UINT64 ProtectionKey : 4;
         /**
-         * @brief If IA32_EFER.NXE= 1, execute-disable (if 1, instruction
+         * @brief If IA32_EFER.NXE = 1, execute-disable (if 1, instruction
          *        fetches are not allowed from the page controlled by this
          *        entry); otherwise, reserved (must be 0)
          */
@@ -525,6 +536,7 @@ typedef union _MO_PLATFORM_X64_PAGE_TABLE_ENTRY
     };
     MO_UINT64 RawData;
 } MO_PLATFORM_X64_PAGE_TABLE_ENTRY, *PMO_PLATFORM_X64_PAGE_TABLE_ENTRY;
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_PAGE_TABLE_ENTRY) == 8);
 
 /**
  * @brief The definition of Page-Directory Entry that maps a page table.
@@ -534,6 +546,14 @@ typedef union _MO_PLATFORM_X64_PAGE_TABLE_ENTRY
  *             Volume 3 (3A, 3B, 3C, & 3D): System Programming Guide
  *               4.5.4 Linear-Address Translation with 4-Level Paging and
  *               5-Level Paging
+ *                 Table 4-14. Format of a PML5 Entry (PML5E) that References a
+ *                 PML4 Table
+ *                 Table 4-15. Format of a PML4 Entry (PML4E) that References a
+ *                 Page-Directory-Pointer Table
+ *                 Table 4-17. Format of a Page-Directory-Pointer-Table Entry
+ *                 (PDPTE) that References a Page Directory
+ *                 Table 4-19. Format of a Page-Directory Entry that References
+ *                 a Page Table
  */
 typedef union _MO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY
 {
@@ -585,9 +605,9 @@ typedef union _MO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY
         /**
          * @brief Reserved (must be 0)
          */
-        MO_UINT64 Reserved2 : 11;
+        MO_UINT64 Reserved1 : 11;
         /**
-         * @brief If IA32_EFER.NXE= 1, execute-disable (if 1, instruction
+         * @brief If IA32_EFER.NXE = 1, execute-disable (if 1, instruction
          *        fetches are not allowed from the region controlled by this
          *        entry); otherwise, reserved (must be 0)
          */
@@ -595,6 +615,7 @@ typedef union _MO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY
     };
     MO_UINT64 RawData;
 } MO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY, *PMO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY;
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY) == 8);
 
 /**
  * @brief The interrupt types for x64 architecture.
@@ -604,6 +625,10 @@ typedef union _MO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY
  *             Volume 3 (3A, 3B, 3C, & 3D): System Programming Guide
  *               Section 6.3.1 External Interrupts
  *                 Table 6-1. Protected-Mode Exceptions and Interrupts
+ *         - AMD64 Architecture Programmer's Manual (July 2026)
+ *             Volume 2: System Programming
+ *               Section 8.2 Vectors
+ *                 Table 8-1. Interrupt Vector Source and Cause
  */
 #ifndef MO_PLATFORM_X64_INTERRUPT_TYPES_DEFINED
 #define MO_PLATFORM_X64_INTERRUPT_TYPES_DEFINED
@@ -688,17 +713,32 @@ typedef union _MO_PLATFORM_X64_PAGE_DIRECTORY_ENTRY
  * @brief Control Protection Exception (#CP)
  */
 #define MO_PLATFORM_X64_INTERRUPT_CONTROL_PROTECTION_EXCEPTION 21
+/**
+ * @brief Hypervisor Injection Exception (#HV)
+ */
+#define MO_PLATFORM_X64_INTERRUPT_HYPERVISOR_INJECTION_EXCEPTION 28
+/**
+ * @brief VMM Communication Exception (#VC)
+ */
+#define MO_PLATFORM_X64_INTERRUPT_VMM_COMMUNICATION_EXCEPTION 29
+/**
+ * @brief Security Exception (#SX)
+ */
+#define MO_PLATFORM_X64_INTERRUPT_SECURITY_EXCEPTION 30
 
 #endif // !MO_PLATFORM_X64_INTERRUPT_TYPES_DEFINED
 
 /**
  * @brief The FXSAVE area for x64 architecture.
- * @remark For more information, see these references:
+ * @remark Hardware requires 16-byte alignment for FXSAVE and FXRSTOR, while
+ *         MO_DECLSPEC_ALIGN(16) is intentionally omitted here to match the
+ *         stack layout of MO_PLATFORM_X64_INTERRUPT_CONTEXT.
+ *         For more information, see these references:
  *         - Intel(R) 64 and IA-32 Architectures Software Developer's Manual
  *           (December 2023)
  *             Volume 1: Basic Architecture
  *               Section 10.5.1 FXSAVE Area
- *                 Table 10-2.  Format of an FXSAVE Area
+ *                 Table 10-2. Format of an FXSAVE Area
  */
 typedef struct _MO_PLATFORM_X64_FXSAVE_AREA
 {
@@ -759,17 +799,17 @@ MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_FXSAVE_AREA) == 512);
  * @brief Inserts a PAUSE instruction to improve the performance of spin-wait
  *        loops.
  */
-MO_EXTERN_C MO_VOID MOAPI MoPlatformPause();
+MO_EXTERN_C MO_VOID MOAPI MoPlatformPause(MO_VOID);
 
 /**
  * @brief Halts the current processor until the next external interrupt arrives.
  */
-MO_EXTERN_C MO_VOID MOAPI MoPlatformHalt();
+MO_EXTERN_C MO_VOID MOAPI MoPlatformHalt(MO_VOID);
 
 /**
  * @brief Triggers a breakpoint exception.
  */
-MO_EXTERN_C MO_VOID MOAPI MoPlatformDebugBreak();
+MO_EXTERN_C MO_VOID MOAPI MoPlatformDebugBreak(MO_VOID);
 
 /**
  * @brief The result of the CPUID instruction for x64 architecture.
@@ -781,6 +821,7 @@ typedef struct _MO_PLATFORM_X64_CPUID_RESULT
     MO_UINT32 Ecx;
     MO_UINT32 Edx;
 } MO_PLATFORM_X64_CPUID_RESULT, *PMO_PLATFORM_X64_CPUID_RESULT;
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_CPUID_RESULT) == 16);
 
 /**
  * @brief Reads the result of the CPUID instruction for the specified index.
@@ -813,7 +854,7 @@ MO_EXTERN_C MO_VOID MOAPI MoPlatformWriteMsr(
  * @brief Reads the value of the CR3 register.
  * @return The value of the CR3 register.
  */
-MO_EXTERN_C MO_UINT64 MOAPI MoPlatformReadCr3();
+MO_EXTERN_C MO_UINT64 MOAPI MoPlatformReadCr3(MO_VOID);
 
 /**
  * @brief Writes a value to the CR3 register.
@@ -886,13 +927,13 @@ MO_EXTERN_C MO_VOID MOAPI MoPlatformWriteIoPort32(
  * @brief Disables interrupts on the current processor.
  * @remarks Implemented in the assembly parts.
  */
-MO_EXTERN_C MO_VOID MOAPI MoPlatformDisableInterrupts();
+MO_EXTERN_C MO_VOID MOAPI MoPlatformDisableInterrupts(MO_VOID);
 
 /**
  * @brief Enables interrupts on the current processor.
  * @remarks Implemented in the assembly parts.
  */
-MO_EXTERN_C MO_VOID MOAPI MoPlatformEnableInterrupts();
+MO_EXTERN_C MO_VOID MOAPI MoPlatformEnableInterrupts(MO_VOID);
 
 /**
  * @brief Loads the Global Descriptor Table (GDT) with the specified descriptor.
@@ -912,6 +953,8 @@ MO_EXTERN_C MO_VOID MOAPI MoPlatformSetCodeSegmentSelector(
 /**
  * @brief Sets the data segment selectors to the specified segment selector.
  * @param DataSelector The data segment selector.
+ * @remarks Loading FS and GS selectors resets the hidden base addresses in
+ *          IA32_FS_BASE and IA32_GS_BASE MSRs to the descriptor base address.
  */
 MO_EXTERN_C MO_VOID MOAPI MoPlatformSetDataSegmentSelectors(
     _Mo_In_ MO_UINT16 DataSelector);
@@ -921,18 +964,22 @@ MO_EXTERN_C MO_VOID MOAPI MoPlatformSetDataSegmentSelectors(
  * @param TssSelector The TSS segment selector.
  */
 MO_EXTERN_C MO_VOID MOAPI MoPlatformLoadTaskRegister(
-    MO_UINT16 TssSelector);
+    _Mo_In_ MO_UINT16 TssSelector);
 
 /**
- * @brief Switches the current stack to a new stack and jumps to the specified
- *        address.
- * @param StackAddress The address of the new stack to switch to.
- * @param FunctionAddress The address of the function to jump to after switching
- *                        to the new stack.
+ * @brief The prototype for the entry point invoked after switching stacks.
+ */
+typedef MO_VOID(MOAPI* PMO_PLATFORM_X64_STACK_SWITCH_ROUTINE)(MO_VOID);
+
+/**
+ * @brief Switches the current stack to a new stack and calls the specified
+ *        entry point.
+ * @param StackTopAddress The top (high) address of the new stack buffer.
+ * @param FunctionAddress The entry point routine to invoke on the new stack.
  */
 MO_EXTERN_C MO_VOID MOAPI MoPlatformSwitchToNewStack(
-    MO_POINTER StackAddress,
-    MO_POINTER FunctionAddress);
+    _Mo_In_ MO_POINTER StackTopAddress,
+    _Mo_In_ PMO_PLATFORM_X64_STACK_SWITCH_ROUTINE FunctionAddress);
 
 /**
  * @brief The interrupt for x64 architecture to be hooked.
@@ -987,6 +1034,7 @@ typedef struct _MO_PLATFORM_X64_INTERRUPT_CONTEXT
     MO_UINT64 R14;
     MO_UINT64 R15;
 } MO_PLATFORM_X64_INTERRUPT_CONTEXT, *PMO_PLATFORM_X64_INTERRUPT_CONTEXT;
+MO_C_STATIC_ASSERT(sizeof(MO_PLATFORM_X64_INTERRUPT_CONTEXT) == 856);
 
 /**
  * @brief The prototype for x64 interrupt handler.
@@ -1051,7 +1099,7 @@ MO_EXTERN_C MO_VOID MOAPI MoPlatformSetSystemSegmentDescriptorLimit(
 /**
  * @brief Set the Offset value for the specific 64-Bit IDT Gate Descriptor.
  * @param Descriptor The pointer to a 64-Bit IDT Gate Descriptor.
- * @param Base The Offset value.
+ * @param Offset The Offset value.
  */
 MO_EXTERN_C MO_VOID MOAPI MoPlatformSetIdtGateDescriptorOffset(
     _Mo_Out_ PMO_PLATFORM_X64_IDT_GATE_DESCRIPTOR Descriptor,

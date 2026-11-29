@@ -11,7 +11,7 @@
 .CODE
 
 ; -----------------------------------------------------------------------------
-; MO_EXTERN_C MO_VOID MOAPI MoPlatformDisableInterrupts();
+; MO_EXTERN_C MO_VOID MOAPI MoPlatformDisableInterrupts(MO_VOID);
 ; -----------------------------------------------------------------------------
 MoPlatformDisableInterrupts PROC
     cli
@@ -19,7 +19,7 @@ MoPlatformDisableInterrupts PROC
 MoPlatformDisableInterrupts ENDP
 
 ; -----------------------------------------------------------------------------
-; MO_EXTERN_C MO_VOID MOAPI MoPlatformEnableInterrupts();
+; MO_EXTERN_C MO_VOID MOAPI MoPlatformEnableInterrupts(MO_VOID);
 ; -----------------------------------------------------------------------------
 MoPlatformEnableInterrupts PROC
     sti
@@ -41,33 +41,32 @@ MoPlatformLoadGlobalDescriptorTable ENDP
 ; MO_EXTERN_C MO_VOID MOAPI MoPlatformSetCodeSegmentSelector(
 ;     _Mo_In_ MO_UINT16 CodeSelector);
 ; -----------------------------------------------------------------------------
-MoPlatformSetCodeSegmentSelector PROC PUBLIC
+MoPlatformSetCodeSegmentSelector PROC
     ; CX = CodeSelector
+
+    ; Set the code segment selector.
+    movzx rdx, cx
 
     ; Set the new return address.
     lea rcx, NewReturnAddress
 
-    ; Set the code segment selector.
-    movzx rdx, cx
-	push rdx
-
-    ; Set the new return address.
-	push rcx
+    push rdx
+    push rcx
 
     ; Perform a far return for switch to the new code segment.
-	retfq
+    retfq
 
 NewReturnAddress:
 
     ; Return to the caller.
-	ret
+    ret
 MoPlatformSetCodeSegmentSelector ENDP
 
 ; -----------------------------------------------------------------------------
 ; MO_EXTERN_C MO_VOID MOAPI MoPlatformSetDataSegmentSelectors(
 ;     _Mo_In_ MO_UINT16 DataSelector);
 ; -----------------------------------------------------------------------------
-MoPlatformSetDataSegmentSelectors PROC PUBLIC
+MoPlatformSetDataSegmentSelectors PROC
     ; CX = DataSelector
 
     mov ss, cx
@@ -83,7 +82,7 @@ MoPlatformSetDataSegmentSelectors ENDP
 ;     _Mo_In_ MO_UINT16 TssSelector);
 ; -----------------------------------------------------------------------------
 MoPlatformLoadTaskRegister PROC
-    ; RCX = TssSelector
+    ; CX = TssSelector
 
     ltr cx
     ret
@@ -91,19 +90,26 @@ MoPlatformLoadTaskRegister ENDP
 
 ; -----------------------------------------------------------------------------
 ; MO_EXTERN_C MO_VOID MOAPI MoPlatformSwitchToNewStack(
-;     _Mo_In_ MO_POINTER StackAddress,
-;     _Mo_In_ MO_POINTER FunctionAddress);
+;     _Mo_In_ MO_POINTER StackTopAddress,
+;     _Mo_In_ PMO_PLATFORM_X64_STACK_SWITCH_ROUTINE FunctionAddress);
 ; -----------------------------------------------------------------------------
 MoPlatformSwitchToNewStack PROC
-    ; RCX = StackAddress
+    ; RCX = StackTopAddress
     ; RDX = FunctionAddress
 
-    ; Reserve space for register parameters (rcx, rdx, r8 & r9) on the stack,
-    ; in case the callee wishes to spill them.
+    ; Ensure the new stack top is 16-byte aligned, and reserve 32-byte shadow
+    ; space for register parameters (rcx, rdx, r8 & r9) per x64 ABI.
+    and rcx, -16
     lea rsp, [rcx - 20h]
 
+    ; Terminate the previous stack frame chain and clear parameter registers.
+    xor ebp, ebp
+    mov rax, rdx
+    xor ecx, ecx
+    xor edx, edx
+
     ; Call the function.
-    call rdx
+    call rax
 
     ; If the function returns, we halt because the stack has been switched
     ; and we cannot return to the original caller.
@@ -129,7 +135,7 @@ MoPlatformInterruptHandlerTable QWORD 0
 ; MoPlatformInterruptCommonEntry
 ; -----------------------------------------------------------------------------
 ; The follow algorithm is used for the common interrupt routine.
-MoPlatformInterruptCommonEntry PROC PUBLIC FRAME
+MoPlatformInterruptCommonEntry PROC FRAME
     .PUSHFRAME CODE
     .ALLOCSTACK 8
     cli
@@ -282,7 +288,7 @@ MoPlatformInterruptCommonEntry PROC PUBLIC FRAME
     ; Calling convention requires that Direction flag is clear
     cld
 
-    ; MO_UINT32 ExceptionData;
+    ; MO_UINT64 ExceptionData;
     push qword ptr [rbp + 16]
 
     ; Call into exception handler
@@ -413,6 +419,7 @@ ALIGN 8
     ;   17 - Alignment Check (#AC)
     ;   21 - Control Protection Exception (#CP)
     ;   29 - VMM Communication Exception (#VC, AMD)
+    ;   30 - Security Exception (#SX, AMD)
     ; For all other interrupts, a dummy error code is pushed.
     DummyCodeNeeded = 1
     IF Vector EQ 8
@@ -433,6 +440,8 @@ ALIGN 8
         DummyCodeNeeded = 0
     ELSEIF Vector EQ 29
         DummyCodeNeeded = 0
+    ELSEIF Vector EQ 30
+        DummyCodeNeeded = 0
     ENDIF
 
     IF DummyCodeNeeded
@@ -447,5 +456,6 @@ ALIGN 8
 
 Vector = Vector + 1
 ENDM
+.ERRNZ ($ - MoPlatformInterruptDescriptorTableHandlers) - (256 * 8)
 
 END

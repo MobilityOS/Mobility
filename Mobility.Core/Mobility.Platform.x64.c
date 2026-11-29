@@ -21,18 +21,18 @@
 extern "C" {
 #endif // __cplusplus
 
-void _mm_pause();
+void _mm_pause(void);
 
-void __halt();
+void __halt(void);
 
-void __cdecl __debugbreak();
+void __cdecl __debugbreak(void);
 
 void __cpuid(int[4], int);
 
 unsigned __int64 __readmsr(unsigned long);
 void __writemsr(unsigned long, unsigned __int64);
 
-unsigned __int64 __readcr3();
+unsigned __int64 __readcr3(void);
 void __writecr3(unsigned __int64);
 
 void __lidt(void*);
@@ -45,23 +45,39 @@ void __outbyte(unsigned short, unsigned char);
 void __outword(unsigned short, unsigned short);
 void __outdword(unsigned short, unsigned long);
 
+#pragma intrinsic(_mm_pause)
+#pragma intrinsic(__halt)
+#pragma intrinsic(__debugbreak)
+#pragma intrinsic(__cpuid)
+#pragma intrinsic(__readmsr)
+#pragma intrinsic(__writemsr)
+#pragma intrinsic(__readcr3)
+#pragma intrinsic(__writecr3)
+#pragma intrinsic(__lidt)
+#pragma intrinsic(__inbyte)
+#pragma intrinsic(__inword)
+#pragma intrinsic(__indword)
+#pragma intrinsic(__outbyte)
+#pragma intrinsic(__outword)
+#pragma intrinsic(__outdword)
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus
 
 #endif // !MOBILITY_PLATFORM_X64_PRIVATE
 
-MO_EXTERN_C MO_VOID MOAPI MoPlatformPause()
+MO_EXTERN_C MO_VOID MOAPI MoPlatformPause(MO_VOID)
 {
     _mm_pause();
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoPlatformHalt()
+MO_EXTERN_C MO_VOID MOAPI MoPlatformHalt(MO_VOID)
 {
     __halt();
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoPlatformDebugBreak()
+MO_EXTERN_C MO_VOID MOAPI MoPlatformDebugBreak(MO_VOID)
 {
     __debugbreak();
 }
@@ -86,7 +102,7 @@ MO_EXTERN_C MO_VOID MOAPI MoPlatformWriteMsr(
     __writemsr(Index, Value);
 }
 
-MO_EXTERN_C MO_UINT64 MOAPI MoPlatformReadCr3()
+MO_EXTERN_C MO_UINT64 MOAPI MoPlatformReadCr3(MO_VOID)
 {
     return __readcr3();
 }
