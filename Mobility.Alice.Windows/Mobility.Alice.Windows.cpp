@@ -13,9 +13,9 @@
 #define _WINSOCKAPI_
 #include <Windows.h>
 #include <WinSock2.h>
+#pragma comment(lib, "Ws2_32.lib")
 
 #include <Mile.Helpers.CppBase.h>
-
 #include <Mile.Project.Version.h>
 
 #define MOBILITY_ALICE_VERSION_UTF8_STRING \
@@ -27,528 +27,720 @@
 
 #include "HelloWorldAudioData.h"
 
-typedef struct _MO_ALICE_WINDOWS_DEMO
-{
-    MO_ALICE_TEXT_CURSOR Cursor;
-    MO_UINT32 AudioPosition;
-    MO_UINT32 AudioPhase;
-    MO_UINT32 AudioStarted;
-    MO_UINT32 AudioDue;
-    MO_UINT8 Cue;
-    MO_UINT8 Selection;
-    MO_UINT8 PaintStep;
-    MO_BOOL Closing;
-    MO_BOOL Scheduled;
-    MO_BOOL CopyRequested;
-} MO_ALICE_WINDOWS_DEMO, * PMO_ALICE_WINDOWS_DEMO;
+#include <cstdio>
+#include <cwchar>
 
-static MO_ALICE_WINDOWS_DEMO g_Demo = {};
-static MO_CONST MO_WIDE_CHAR g_CopyText[] = L"Mobility Alice";
-
-static MO_VOID ResetPaint()
+namespace
 {
-    g_Demo.PaintStep = 0;
-    g_Demo.Cursor = {};
-}
+    typedef struct _MO_ALICE_WINDOWS_DEMO
+    {
+        MO_ALICE_TEXT_CURSOR Cursor;
+        MO_UINT64 AudioStartedTick;
+        MO_UINT64 AudioDueTick;
+        MO_UINT32 AudioPosition;
+        MO_UINT32 AudioPhase;
+        MO_UINT8 Cue;
+        MO_UINT8 Selection;
+        MO_UINT8 PaintStep;
+        MO_BOOL Closing;
+        MO_BOOL Scheduled;
+        MO_BOOL CopyRequested;
+    } MO_ALICE_WINDOWS_DEMO, *PMO_ALICE_WINDOWS_DEMO;
 
-static MO_VOID MOAPI DemoEvent(
-    MO_POINTER Context,
-    MO_ALICE_SESSION_HANDLE Session,
-    MO_CONST MO_ALICE_EVENT* Event)
-{
-    (void)Context;
-    if (MO_ALICE_EVENT_READY == Event->Type ||
-        MO_ALICE_EVENT_REPAINT == Event->Type ||
-        MO_ALICE_EVENT_AUDIO_CHANGED == Event->Type)
-    {
-        ::ResetPaint();
-    }
-    if (MO_ALICE_EVENT_AUDIO_CHANGED == Event->Type &&
-        !(::MoAliceGetCapabilities(Session).Flags & MO_ALICE_CAPABILITY_AUDIO))
-    {
-        g_Demo.Cue = 0;
-        g_Demo.Closing = g_Demo.Scheduled = MO_FALSE;
-    }
-    if (MO_ALICE_EVENT_INPUT != Event->Type)
-    {
-        return;
-    }
-    MO_UINT8 Cue = 0;
-    MO_UINT16 Key = Event->Payload.Input.First;
-    MO_UINT16 Flags = Event->Payload.Input.Flags;
-    if (MO_ALICE_INPUT_SCANCODE == Event->Payload.Input.Message &&
-        !(Flags & MO_ALICE_KEYBOARD_RELEASE))
-    {
-        Cue = (0x11 == Key) ? 1 : ((0x12 == Key) ? 2 : 0); // W / E.
-        if (0x2E == Key) // C: explicit publication, not OS clipboard access.
-        {
-            g_Demo.CopyRequested = MO_TRUE;
-        }
-    }
-    if (MO_ALICE_INPUT_POINTER == Event->Payload.Input.Message &&
-        (Flags & MO_ALICE_POINTER_LEFT_BUTTON) &&
-        (Flags & MO_ALICE_POINTER_DOWN) &&
-        Event->Payload.Input.Second >= 80 &&
-        Event->Payload.Input.Second < 144)
-    {
-        Cue = (Key >= 16 && Key < 192) ? 1 :
-            ((Key >= 208 && Key < 384) ? 2 : 0);
-    }
-    if (Cue)
-    {
-        g_Demo.Selection = Cue;
-        if (::MoAliceGetCapabilities(Session).Flags & MO_ALICE_CAPABILITY_AUDIO)
-        {
-            // Replace only unaccepted work; never reset the protocol credits.
-            g_Demo.Cue = Cue;
-            g_Demo.AudioPosition = g_Demo.AudioPhase = 0;
-            g_Demo.Closing = g_Demo.Scheduled = MO_FALSE;
-        }
-        ::ResetPaint();
-    }
-}
+    MO_ALICE_WINDOWS_DEMO g_Demo = {};
+    MO_CONST MO_WIDE_CHAR g_CopyText[] = L"Mobility Alice";
 
-static MO_RESULT Paint(MO_ALICE_SESSION_HANDLE Session, MO_UINT16 Flags)
-{
-    if (g_Demo.PaintStep >= 8)
+    SOCKET g_ListenerSocket = INVALID_SOCKET;
+    SOCKET g_ClientSocket = INVALID_SOCKET;
+    WSAEVENT g_ListenerEvent = WSA_INVALID_EVENT;
+    WSAEVENT g_ClientEvent = WSA_INVALID_EVENT;
+    HANDLE g_TimerHandle = nullptr;
+    MO_ALICE_SESSION_STORAGE g_SessionStorage = {};
+    MO_ALICE_SESSION_HANDLE g_SessionHandle = nullptr;
+    MO_UINT8 g_ReceiveBuffer[16384] = {};
+    MO_UINT8 g_SendBuffer[16384] = {};
+    MO_UINT64 g_ConnectedTick = 0;
+    volatile LONG g_StopRequested = 0;
+    MO_BOOL g_IoProgress = MO_FALSE;
+
+    MO_VOID ResetPaintState()
     {
-        return MO_RESULT_ERROR_PENDING;
-    }
-    MO_ALICE_RECTANGLE Box = {};
-    MO_RESULT Result;
-    if (g_Demo.PaintStep < 3)
-    {
-        Box.Size = ::MoAliceGetCapabilities(Session).Size;
-        MO_UINT32 Color = 0x182430;
-        if (g_Demo.PaintStep)
-        {
-            Box.Position = { 16, 80 };
-            if (2 == g_Demo.PaintStep)
-            {
-                Box.Position.X = 208;
-            }
-            Box.Size = { 176, 64 };
-            Color = (1 == g_Demo.PaintStep) ? 0x986020 : 0x983030;
-            if (g_Demo.Selection == g_Demo.PaintStep)
-            {
-                Color += 0x202020;
-            }
-        }
-        Result = ::MoAliceDrawRectangle(Session, &Box, Color, MO_TRUE, nullptr);
-    }
-    else
-    {
-        MO_GRAPHICS_POINT Position = { 16, 16 };
-        PMO_CONSTANT_CHAR Label = "Mobility Alice";
-        switch (g_Demo.PaintStep)
-        {
-        case 4: Position = { 32, 102 }; Label = "WARNING [W]"; break;
-        case 5: Position = { 224, 102 }; Label = "ERROR [E]"; break;
-        case 6:
-            Position.Y = 176;
-            Label = (Flags & MO_ALICE_CAPABILITY_AUDIO)
-                ? "PCM ready: click a tile or press W / E"
-                : "PCM unavailable: enable client audio redirection";
-            break;
-        case 7:
-            Position.Y = 208;
-            Label = (Flags & MO_ALICE_CAPABILITY_CLIPBOARD)
-                ? "C: copy demo text to the RDP clipboard"
-                : "Clipboard channel unavailable";
-            break;
-        }
-        MO_WIDE_CHAR Text[64] = {};
-        MO_UINTN Count = 0;
-        while (Label[Count] && Count < MO_ARRAY_SIZE(Text))
-        {
-            Text[Count] = ((MO_WIDE_CHAR)Label[Count]);
-            ++Count;
-        }
-        Result = ::MoAliceDrawText(Session, &MoBitmapFontLaffStd, Position,
-            Text, Count, 0xFFFFFF, 1, nullptr, &g_Demo.Cursor);
-        if (MO_RESULT_SUCCESS_OK == Result && g_Demo.Cursor.Index < Count)
-        {
-            return Result; // OK can complete just one bounded text slice.
-        }
-    }
-    if (MO_RESULT_SUCCESS_OK == Result)
-    {
-        ++g_Demo.PaintStep;
+        g_Demo.PaintStep = 0;
         g_Demo.Cursor = {};
     }
-    return Result;
-}
 
-static MO_UINT32 AudioDelay(MO_UINT32 Now)
-{
-    if (!g_Demo.Scheduled || (!g_Demo.Cue && !g_Demo.Closing))
+    MO_VOID MOAPI OnAliceEvent(
+        _In_opt_ MO_POINTER Context,
+        _In_ MO_ALICE_SESSION_HANDLE Session,
+        _In_ MO_CONST MO_ALICE_EVENT* Event)
     {
-        return 0;
-    }
-    MO_UINT32 Delay = g_Demo.AudioDue - Now;
-    return (Delay < 0x80000000U) ? Delay : 0;
-}
+        UNREFERENCED_PARAMETER(Context);
 
-static MO_RESULT Audio(MO_ALICE_SESSION_HANDLE Session, MO_UINT32 Now)
-{
-    if (!g_Demo.Cue && !g_Demo.Closing)
-    {
-        return MO_RESULT_ERROR_PENDING;
-    }
-    if (::AudioDelay(Now))
-    {
-        return MO_RESULT_ERROR_PENDING;
-    }
-    if (g_Demo.Cue)
-    {
-        MO_CONST MO_UINT8* Samples = (1 == g_Demo.Cue)
-            ? g_WarningSamples : g_ErrorSamples;
-        MO_UINT32 Total = ((MO_UINT32)((1 == g_Demo.Cue)
-            ? sizeof(g_WarningSamples) : sizeof(g_ErrorSamples))) / 2;
-        MO_UINT32 Previous = g_Demo.AudioPosition;
-        MO_UINTN Remaining = (Total - Previous) * 2;
-        MO_UINTN Length = (Remaining < 398) ? Remaining : 398;
-        if (Remaining > Length && Remaining - Length < 8)
+        if (MO_ALICE_EVENT_READY == Event->Type ||
+            MO_ALICE_EVENT_REPAINT == Event->Type ||
+            MO_ALICE_EVENT_AUDIO_CHANGED == Event->Type)
         {
-            Length = Remaining - 8;
+            ::ResetPaintState();
         }
-        MO_UINTN Accepted = 0;
-        MO_RESULT Result = ::MoAliceWriteAudio(Session, 22050, 1, 16,
-            Samples + Previous * 2, Length, &g_Demo.AudioPhase,
-            Length == Remaining, ((MO_UINT16)Now), &Accepted);
-        if (MO_RESULT_SUCCESS_OK != Result)
+
+        if (MO_ALICE_EVENT_AUDIO_CHANGED == Event->Type &&
+            !(::MoAliceGetCapabilities(Session).Flags &
+                MO_ALICE_CAPABILITY_AUDIO))
+        {
+            g_Demo.Cue = 0;
+            g_Demo.Closing = MO_FALSE;
+            g_Demo.Scheduled = MO_FALSE;
+        }
+
+        if (MO_ALICE_EVENT_INPUT != Event->Type)
+        {
+            return;
+        }
+
+        MO_UINT8 SelectedCue = 0;
+        MO_UINT16 FirstValue = Event->Payload.Input.First;
+        MO_UINT16 InputFlags = Event->Payload.Input.Flags;
+
+        if (MO_ALICE_INPUT_SCANCODE == Event->Payload.Input.Message &&
+            !(InputFlags & MO_ALICE_KEYBOARD_RELEASE))
+        {
+            if (0x11 == FirstValue) // W
+            {
+                SelectedCue = 1;
+            }
+            else if (0x12 == FirstValue) // E
+            {
+                SelectedCue = 2;
+            }
+            else if (0x2E == FirstValue) // C
+            {
+                g_Demo.CopyRequested = MO_TRUE;
+            }
+        }
+
+        if (MO_ALICE_INPUT_POINTER == Event->Payload.Input.Message &&
+            (InputFlags & MO_ALICE_POINTER_LEFT_BUTTON) &&
+            (InputFlags & MO_ALICE_POINTER_DOWN) &&
+            Event->Payload.Input.Second >= 80 &&
+            Event->Payload.Input.Second < 144)
+        {
+            if (FirstValue >= 16 && FirstValue < 192)
+            {
+                SelectedCue = 1;
+            }
+            else if (FirstValue >= 208 && FirstValue < 384)
+            {
+                SelectedCue = 2;
+            }
+        }
+
+        if (SelectedCue)
+        {
+            g_Demo.Selection = SelectedCue;
+            if (::MoAliceGetCapabilities(Session).Flags &
+                MO_ALICE_CAPABILITY_AUDIO)
+            {
+                // Replace only unaccepted work; keep protocol credits intact.
+                g_Demo.Cue = SelectedCue;
+                g_Demo.AudioPosition = 0;
+                g_Demo.AudioPhase = 0;
+                g_Demo.Closing = MO_FALSE;
+                g_Demo.Scheduled = MO_FALSE;
+            }
+            ::ResetPaintState();
+        }
+    }
+
+    MO_RESULT PaintInterfaceStep(
+        _Inout_ MO_ALICE_SESSION_HANDLE Session,
+        _In_ MO_UINT16 CapabilityFlags)
+    {
+        if (g_Demo.PaintStep >= 8)
+        {
+            return MO_RESULT_ERROR_PENDING;
+        }
+
+        MO_RESULT Result = MO_RESULT_SUCCESS_OK;
+
+        if (g_Demo.PaintStep < 3)
+        {
+            MO_ALICE_RECTANGLE Rectangle = {};
+            Rectangle.Size = ::MoAliceGetCapabilities(Session).Size;
+            MO_UINT32 Color = 0x182430;
+
+            if (g_Demo.PaintStep)
+            {
+                Rectangle.Position.X = (2 == g_Demo.PaintStep) ? 208 : 16;
+                Rectangle.Position.Y = 80;
+                Rectangle.Size.Width = 176;
+                Rectangle.Size.Height = 64;
+                Color = (1 == g_Demo.PaintStep) ? 0x986020 : 0x983030;
+                if (g_Demo.Selection == g_Demo.PaintStep)
+                {
+                    Color += 0x202020;
+                }
+            }
+
+            Result = ::MoAliceDrawRectangle(
+                Session,
+                &Rectangle,
+                Color,
+                MO_TRUE,
+                nullptr);
+        }
+        else
+        {
+            MO_GRAPHICS_POINT Position = {};
+            Position.X = 16;
+            Position.Y = 16;
+            MO_CONSTANT_WIDE_STRING Label = L"Mobility Alice";
+
+            switch (g_Demo.PaintStep)
+            {
+            case 4:
+                Position.X = 32;
+                Position.Y = 102;
+                Label = L"WARNING [W]";
+                break;
+            case 5:
+                Position.X = 224;
+                Position.Y = 102;
+                Label = L"ERROR [E]";
+                break;
+            case 6:
+                Position.Y = 176;
+                Label = (CapabilityFlags & MO_ALICE_CAPABILITY_AUDIO)
+                    ? L"PCM ready: click a tile or press W / E"
+                    : L"PCM unavailable: enable client audio redirection";
+                break;
+            case 7:
+                Position.Y = 208;
+                Label = (CapabilityFlags & MO_ALICE_CAPABILITY_CLIPBOARD)
+                    ? L"C: copy demo text to the RDP clipboard"
+                    : L"Clipboard channel unavailable";
+                break;
+            default:
+                break;
+            }
+
+            MO_UINTN CharacterCount = ::wcslen(Label);
+            Result = ::MoAliceDrawText(
+                Session,
+                &MoBitmapFontLaffStd,
+                Position,
+                Label,
+                CharacterCount,
+                0xFFFFFF,
+                1,
+                nullptr,
+                &g_Demo.Cursor);
+            if (MO_RESULT_SUCCESS_OK == Result &&
+                g_Demo.Cursor.Index < CharacterCount)
+            {
+                return Result;
+            }
+        }
+
+        if (MO_RESULT_SUCCESS_OK == Result)
+        {
+            ++g_Demo.PaintStep;
+            g_Demo.Cursor = {};
+        }
+
+        return Result;
+    }
+
+    MO_UINT64 GetRemainingAudioDelay(
+        _In_ MO_UINT64 CurrentTick)
+    {
+        if (!g_Demo.Scheduled || (!g_Demo.Cue && !g_Demo.Closing))
+        {
+            return 0;
+        }
+
+        return (g_Demo.AudioDueTick > CurrentTick)
+            ? (g_Demo.AudioDueTick - CurrentTick)
+            : 0;
+    }
+
+    MO_RESULT PumpAudioStream(
+        _Inout_ MO_ALICE_SESSION_HANDLE Session,
+        _In_ MO_UINT64 CurrentTick)
+    {
+        if (!g_Demo.Cue && !g_Demo.Closing)
+        {
+            return MO_RESULT_ERROR_PENDING;
+        }
+
+        if (::GetRemainingAudioDelay(CurrentTick))
+        {
+            return MO_RESULT_ERROR_PENDING;
+        }
+
+        if (g_Demo.Cue)
+        {
+            MO_CONST MO_UINT8* Samples = (1 == g_Demo.Cue)
+                ? g_WarningSamples
+                : g_ErrorSamples;
+            MO_UINT32 TotalFrames = static_cast<MO_UINT32>(
+                ((1 == g_Demo.Cue)
+                    ? sizeof(g_WarningSamples)
+                    : sizeof(g_ErrorSamples)) / 2);
+            MO_UINT32 PreviousFrame = g_Demo.AudioPosition;
+            MO_UINTN RemainingBytes = (TotalFrames - PreviousFrame) * 2;
+            MO_UINTN SliceLength = (RemainingBytes < 398)
+                ? RemainingBytes
+                : 398;
+            if (RemainingBytes > SliceLength &&
+                RemainingBytes - SliceLength < 8)
+            {
+                SliceLength = RemainingBytes - 8;
+            }
+
+            MO_UINTN AcceptedBytes = 0;
+            MO_RESULT Result = ::MoAliceWriteAudio(
+                Session,
+                22050,
+                1,
+                16,
+                Samples + PreviousFrame * 2,
+                SliceLength,
+                &g_Demo.AudioPhase,
+                SliceLength == RemainingBytes,
+                static_cast<MO_UINT16>(CurrentTick),
+                &AcceptedBytes);
+            if (MO_RESULT_SUCCESS_OK != Result)
+            {
+                return Result;
+            }
+
+            // Preserve 199-frame two-piece priming, sample-based deadlines,
+            // and bounded recovery after >9 ms lateness.
+            if (!g_Demo.Scheduled || CurrentTick > g_Demo.AudioDueTick + 9)
+            {
+                g_Demo.AudioStartedTick =
+                    CurrentTick -
+                    static_cast<MO_UINT64>(PreviousFrame) * 1000 / 22050;
+            }
+
+            g_Demo.Scheduled = MO_TRUE;
+            g_Demo.AudioPosition += static_cast<MO_UINT32>(AcceptedBytes) / 2;
+
+            MO_UINT32 CurrentFrame = g_Demo.AudioPosition;
+            MO_UINT32 DueFrames = (CurrentFrame == TotalFrames)
+                ? CurrentFrame
+                : ((CurrentFrame > 199) ? (CurrentFrame - 199) : 0);
+            g_Demo.AudioDueTick =
+                g_Demo.AudioStartedTick +
+                static_cast<MO_UINT64>(DueFrames) * 1000 / 22050;
+
+            if (CurrentFrame < TotalFrames)
+            {
+                return MO_RESULT_SUCCESS_OK;
+            }
+
+            g_Demo.Cue = 0;
+            g_Demo.Closing = MO_TRUE;
+            return MO_RESULT_SUCCESS_OK;
+        }
+
+        MO_RESULT CloseResult = ::MoAliceCloseAudio(Session);
+        if (MO_RESULT_SUCCESS_OK == CloseResult)
+        {
+            g_Demo.Closing = MO_FALSE;
+        }
+
+        return CloseResult;
+    }
+
+    MO_RESULT StepSessionWork(
+        _Inout_ MO_ALICE_SESSION_HANDLE Session,
+        _In_ MO_UINT64 CurrentTick)
+    {
+        MO_UINT16 CapabilityFlags = ::MoAliceGetCapabilities(Session).Flags;
+        if (!(CapabilityFlags & MO_ALICE_CAPABILITY_READY))
+        {
+            return MO_RESULT_ERROR_PENDING;
+        }
+
+        MO_RESULT Result = ::PaintInterfaceStep(Session, CapabilityFlags);
+        if (MO_RESULT_SUCCESS_OK != Result &&
+            MO_RESULT_ERROR_PENDING != Result)
         {
             return Result;
         }
-        // Match the existing demo: 199 source frames, two-piece priming,
-        // sample-based deadlines, and bounded recovery after >9 ms lateness.
-        if (!g_Demo.Scheduled || Now - g_Demo.AudioDue > 9)
-        {
-            g_Demo.AudioStarted = Now - Previous * 1000 / 22050;
-        }
-        g_Demo.Scheduled = MO_TRUE;
-        g_Demo.AudioPosition += ((MO_UINT32)Accepted) / 2;
-        MO_UINT32 Position = g_Demo.AudioPosition;
-        MO_UINT32 Due = (Position == Total) ? Position :
-            ((Position > 199) ? (Position - 199) : 0);
-        g_Demo.AudioDue = g_Demo.AudioStarted + Due * 1000 / 22050;
-        if (Position < Total)
-        {
-            return MO_RESULT_SUCCESS_OK;
-        }
-        g_Demo.Cue = 0;
-        g_Demo.Closing = MO_TRUE;
-        return MO_RESULT_SUCCESS_OK;
-    }
-    MO_RESULT Result = ::MoAliceCloseAudio(Session);
-    if (MO_RESULT_SUCCESS_OK == Result)
-    {
-        g_Demo.Closing = MO_FALSE;
-    }
-    return Result;
-}
 
-static MO_RESULT Tick(MO_ALICE_SESSION_HANDLE Session, MO_UINT32 Now)
-{
-    MO_UINT16 Flags = ::MoAliceGetCapabilities(Session).Flags;
-    if (!(Flags & MO_ALICE_CAPABILITY_READY))
-    {
-        return MO_RESULT_ERROR_PENDING;
-    }
-    MO_RESULT Result = ::Paint(Session, Flags);
-    if (MO_RESULT_SUCCESS_OK != Result && MO_RESULT_ERROR_PENDING != Result)
-    {
+        MO_RESULT AudioResult = ::PumpAudioStream(Session, CurrentTick);
+        if (MO_RESULT_SUCCESS_OK != AudioResult &&
+            MO_RESULT_ERROR_PENDING != AudioResult)
+        {
+            return AudioResult;
+        }
+
+        if (MO_RESULT_SUCCESS_OK == AudioResult &&
+            MO_RESULT_ERROR_PENDING == Result)
+        {
+            Result = AudioResult;
+        }
+
+        if (g_Demo.CopyRequested)
+        {
+            if (CapabilityFlags & MO_ALICE_CAPABILITY_CLIPBOARD)
+            {
+                MO_RESULT CopyResult = ::MoAliceWriteClipboard(
+                    Session,
+                    g_CopyText,
+                    MO_ARRAY_SIZE(g_CopyText) - 1);
+                if (MO_RESULT_SUCCESS_OK != CopyResult)
+                {
+                    return CopyResult;
+                }
+                Result = CopyResult;
+            }
+            g_Demo.CopyRequested = MO_FALSE;
+        }
+
         return Result;
     }
-    MO_RESULT Sound = ::Audio(Session, Now);
-    if (MO_RESULT_SUCCESS_OK != Sound && MO_RESULT_ERROR_PENDING != Sound)
+
+    MO_RESULT TranslateSocketResult(
+        _In_ int TransferredCount,
+        _Out_ PMO_UINTN TransferredBytes)
     {
-        return Sound;
-    }
-    if (MO_RESULT_SUCCESS_OK == Sound && MO_RESULT_ERROR_PENDING == Result)
-    {
-        Result = Sound;
-    }
-    if (g_Demo.CopyRequested)
-    {
-        if (Flags & MO_ALICE_CAPABILITY_CLIPBOARD)
+        if (TransferredCount > 0)
         {
-            MO_RESULT Copy = ::MoAliceWriteClipboard(Session, g_CopyText,
-                MO_ARRAY_SIZE(g_CopyText));
-            if (MO_RESULT_SUCCESS_OK != Copy)
+            *TransferredBytes = static_cast<MO_UINTN>(TransferredCount);
+            g_IoProgress = MO_TRUE;
+            return MO_RESULT_SUCCESS_OK;
+        }
+
+        *TransferredBytes = 0;
+        if (0 == TransferredCount)
+        {
+            return MO_ALICE_RESULT_CLOSED;
+        }
+
+        return (WSAEWOULDBLOCK == ::WSAGetLastError())
+            ? MO_RESULT_ERROR_PENDING
+            : MO_ALICE_RESULT_CALLBACK_ERROR;
+    }
+
+    MO_RESULT MOAPI OnTransportRead(
+        _In_opt_ MO_POINTER Context,
+        _Out_ MO_POINTER Buffer,
+        _In_ MO_UINTN Capacity,
+        _Out_ PMO_UINTN Transferred)
+    {
+        UNREFERENCED_PARAMETER(Context);
+
+        int ReceivedBytes = ::recv(
+            g_ClientSocket,
+            static_cast<char*>(Buffer),
+            static_cast<int>(Capacity),
+            0);
+        return ::TranslateSocketResult(ReceivedBytes, Transferred);
+    }
+
+    MO_RESULT MOAPI OnTransportWrite(
+        _In_opt_ MO_POINTER Context,
+        _In_ MO_CONSTANT_POINTER Buffer,
+        _In_ MO_UINTN Length,
+        _Out_ PMO_UINTN Transferred)
+    {
+        UNREFERENCED_PARAMETER(Context);
+
+        int SentBytes = ::send(
+            g_ClientSocket,
+            static_cast<char const*>(Buffer),
+            static_cast<int>(Length),
+            0);
+        return ::TranslateSocketResult(SentBytes, Transferred);
+    }
+
+    MO_VOID DisconnectClient()
+    {
+        g_SessionHandle = nullptr;
+        if (INVALID_SOCKET != g_ClientSocket)
+        {
+            ::closesocket(g_ClientSocket);
+            g_ClientSocket = INVALID_SOCKET;
+            std::printf("Disconnected; waiting for the next client.\n");
+            std::fflush(stdout);
+        }
+    }
+
+    int RunServiceIteration()
+    {
+        WSANETWORKEVENTS NetworkEvents = {};
+        SOCKET ActiveSocket = (INVALID_SOCKET == g_ClientSocket)
+            ? g_ListenerSocket
+            : g_ClientSocket;
+        WSAEVENT ActiveEvent = (INVALID_SOCKET == g_ClientSocket)
+            ? g_ListenerEvent
+            : g_ClientEvent;
+
+        if (SOCKET_ERROR == ::WSAEnumNetworkEvents(
+            ActiveSocket,
+            ActiveEvent,
+            &NetworkEvents))
+        {
+            std::fprintf(stderr, "Cannot collect socket readiness.\n");
+            return -1;
+        }
+
+        if (INVALID_SOCKET == g_ClientSocket)
+        {
+            g_ClientSocket = ::accept(g_ListenerSocket, nullptr, nullptr);
+            if (INVALID_SOCKET == g_ClientSocket)
             {
-                return Copy;
+                return 100;
             }
-            Result = Copy;
+
+            u_long NonblockingMode = 1;
+            int NoDelayEnabled = 1;
+            if (::ioctlsocket(g_ClientSocket, FIONBIO, &NonblockingMode) ||
+                ::WSAEventSelect(
+                    g_ClientSocket,
+                    g_ClientEvent,
+                    FD_READ | FD_WRITE | FD_CLOSE) ||
+                ::setsockopt(
+                    g_ClientSocket,
+                    IPPROTO_TCP,
+                    TCP_NODELAY,
+                    reinterpret_cast<char const*>(&NoDelayEnabled),
+                    sizeof(NoDelayEnabled)))
+            {
+                ::DisconnectClient();
+                return 0;
+            }
+
+            g_Demo = {};
+            MO_ALICE_CONFIGURATION Configuration = {};
+            Configuration.Read = ::OnTransportRead;
+            Configuration.Write = ::OnTransportWrite;
+            Configuration.Event = ::OnAliceEvent;
+            Configuration.ReceiveBuffer = g_ReceiveBuffer;
+            Configuration.ReceiveCapacity = sizeof(g_ReceiveBuffer);
+            Configuration.SendBuffer = g_SendBuffer;
+            Configuration.SendCapacity = sizeof(g_SendBuffer);
+
+            if (::MoAliceInitialize(
+                &g_SessionHandle,
+                &g_SessionStorage,
+                &Configuration))
+            {
+                ::DisconnectClient();
+                return 0;
+            }
+
+            g_ConnectedTick = ::MileGetTickCount();
+            std::printf("Client connected.\n");
+            std::fflush(stdout);
         }
-        g_Demo.CopyRequested = MO_FALSE;
-    }
-    return Result;
-}
 
-static SOCKET g_Listener = INVALID_SOCKET;
-static SOCKET g_Client = INVALID_SOCKET;
-static WSAEVENT g_ListenerEvent = WSA_INVALID_EVENT;
-static WSAEVENT g_ClientEvent = WSA_INVALID_EVENT;
-static HANDLE g_Timer = nullptr;
-static MO_ALICE_SESSION_STORAGE g_Storage = {};
-static MO_ALICE_SESSION_HANDLE g_Session = nullptr;
-static MO_UINT8 g_Receive[16384], g_Send[16384];
-static LARGE_INTEGER g_Frequency = {};
-static MO_UINT32 g_ConnectedAt = 0;
-static volatile LONG g_Stop = 0;
-static MO_BOOL g_IoProgress = MO_FALSE;
-
-static MO_UINT32 Milliseconds()
-{
-    LARGE_INTEGER Counter;
-    ::QueryPerformanceCounter(&Counter);
-    return ((MO_UINT32)((Counter.QuadPart / g_Frequency.QuadPart) * 1000 +
-        (Counter.QuadPart % g_Frequency.QuadPart) * 1000 /
-        g_Frequency.QuadPart));
-}
-
-static MO_RESULT SocketResult(int Count, PMO_UINTN Transferred)
-{
-    if (Count > 0)
-    {
-        *Transferred = ((MO_UINTN)Count);
-        g_IoProgress = MO_TRUE;
-        return MO_RESULT_SUCCESS_OK;
-    }
-    *Transferred = 0;
-    if (!Count)
-    {
-        return MO_ALICE_RESULT_CLOSED;
-    }
-    return (WSAEWOULDBLOCK == ::WSAGetLastError())
-        ? MO_RESULT_ERROR_PENDING : MO_ALICE_RESULT_CALLBACK_ERROR;
-}
-
-static MO_RESULT MOAPI Read(
-    MO_POINTER Context, MO_POINTER Buffer, MO_UINTN Capacity,
-    PMO_UINTN Transferred)
-{
-    (void)Context;
-    // Alice only supplies ranges within this demo's 16 KiB buffers.
-    return ::SocketResult(::recv(g_Client, ((char*)Buffer), ((int)Capacity), 0),
-        Transferred);
-}
-
-static MO_RESULT MOAPI Write(
-    MO_POINTER Context, MO_CONSTANT_POINTER Buffer, MO_UINTN Length,
-    PMO_UINTN Transferred)
-{
-    (void)Context;
-    return ::SocketResult(::send(g_Client, ((const char*)Buffer),
-        ((int)Length), 0), Transferred);
-}
-
-static MO_VOID Disconnect()
-{
-    g_Session = nullptr; // No active Dispatch/callback when this is called.
-    if (INVALID_SOCKET != g_Client)
-    {
-        ::closesocket(g_Client);
-        g_Client = INVALID_SOCKET;
-        ::puts("Disconnected; waiting for the next client.");
-        ::fflush(stdout);
-    }
-}
-
-static int Service()
-{
-    WSANETWORKEVENTS Events = {};
-    SOCKET Active = (INVALID_SOCKET == g_Client) ? g_Listener : g_Client;
-    WSAEVENT Event = (INVALID_SOCKET == g_Client)
-        ? g_ListenerEvent
-        : g_ClientEvent;
-    if (SOCKET_ERROR == ::WSAEnumNetworkEvents(Active, Event, &Events))
-    {
-        ::fputs("Cannot collect socket readiness.\n", stderr);
-        return -1;
-    }
-    if (INVALID_SOCKET == g_Client)
-    {
-        g_Client = ::accept(g_Listener, nullptr, nullptr);
-        if (INVALID_SOCKET == g_Client)
+        for (unsigned int Budget = 0; Budget < 64; ++Budget)
         {
-            return 100;
-        }
-        u_long Nonblocking = 1;
-        int Enabled = 1;
-        if (::ioctlsocket(g_Client, FIONBIO, &Nonblocking) ||
-            ::WSAEventSelect(
-                g_Client,
-                g_ClientEvent,
-                FD_READ | FD_WRITE | FD_CLOSE) ||
-            ::setsockopt(g_Client, IPPROTO_TCP, TCP_NODELAY,
-                ((const char*)&Enabled), sizeof(Enabled)))
-        {
-            ::Disconnect();
-            return 0;
-        }
-        g_Demo = {};
-        MO_ALICE_CONFIGURATION Configuration = {};
-        Configuration.Read = ::Read;
-        Configuration.Write = ::Write;
-        Configuration.Event = ::DemoEvent;
-        Configuration.ReceiveBuffer = g_Receive;
-        Configuration.ReceiveCapacity = sizeof(g_Receive);
-        Configuration.SendBuffer = g_Send;
-        Configuration.SendCapacity = sizeof(g_Send);
-        if (::MoAliceInitialize(&g_Session, &g_Storage, &Configuration))
-        {
-            ::Disconnect();
-            return 0;
-        }
-        g_ConnectedAt = ::Milliseconds();
-        ::puts("Client connected.");
-        ::fflush(stdout);
-    }
-    for (unsigned int Budget = 0; Budget < 64; ++Budget)
-    {
-        MO_UINT32 Now = ::Milliseconds();
-        g_IoProgress = MO_FALSE;
-        MO_RESULT Work = ::Tick(g_Session, Now);
-        MO_RESULT Io = ::MoAliceDispatch(g_Session,
-            MO_ALICE_DISPATCH_SEND_RECEIVE);
-        if ((MO_RESULT_SUCCESS_OK != Work && MO_RESULT_ERROR_PENDING != Work) ||
-            (MO_RESULT_SUCCESS_OK != Io && MO_RESULT_ERROR_PENDING != Io) ||
-            (!(::MoAliceGetCapabilities(g_Session).Flags &
-                MO_ALICE_CAPABILITY_READY) && Now - g_ConnectedAt >= 30000))
-        {
-            ::Disconnect();
-            return 0;
-        }
-        if (MO_RESULT_ERROR_PENDING == Work &&
-            MO_RESULT_ERROR_PENDING == Io && !g_IoProgress)
-        {
-            // No future audio deadline means wait for transport, not a spin.
-            // Re-read time so work crossing a deadline is retried immediately.
-            return ::AudioDelay(Now)
-                ? ((int)::AudioDelay(::Milliseconds()))
-                : 100;
-        }
-    }
-    return 0; // A bounded batch exhausted its budget; continue without a wait.
-}
+            MO_UINT64 CurrentTick = ::MileGetTickCount();
+            g_IoProgress = MO_FALSE;
 
-static BOOL Wait(int Delay)
-{
-    if (!Delay)
+            MO_RESULT WorkResult = ::StepSessionWork(
+                g_SessionHandle,
+                CurrentTick);
+            MO_RESULT DispatchResult = ::MoAliceDispatch(
+                g_SessionHandle,
+                MO_ALICE_DISPATCH_SEND_RECEIVE);
+
+            MO_UINT16 CapabilityFlags =
+                ::MoAliceGetCapabilities(g_SessionHandle).Flags;
+            if ((MO_RESULT_SUCCESS_OK != WorkResult &&
+                    MO_RESULT_ERROR_PENDING != WorkResult) ||
+                (MO_RESULT_SUCCESS_OK != DispatchResult &&
+                    MO_RESULT_ERROR_PENDING != DispatchResult) ||
+                (!(CapabilityFlags & MO_ALICE_CAPABILITY_READY) &&
+                    CurrentTick - g_ConnectedTick >= 30000))
+            {
+                ::DisconnectClient();
+                return 0;
+            }
+
+            if (MO_RESULT_ERROR_PENDING == WorkResult &&
+                MO_RESULT_ERROR_PENDING == DispatchResult &&
+                !g_IoProgress)
+            {
+                // Re-read time so work crossing a deadline retries promptly.
+                if (!::GetRemainingAudioDelay(CurrentTick))
+                {
+                    return 100;
+                }
+
+                MO_UINT64 RemainingDelay = ::GetRemainingAudioDelay(
+                    ::MileGetTickCount());
+                return (RemainingDelay > 100)
+                    ? 100
+                    : static_cast<int>(RemainingDelay);
+            }
+        }
+
+        return 0;
+    }
+
+    BOOL WaitForEventsOrDeadline(
+        _In_ int DelayMilliseconds)
     {
+        if (!DelayMilliseconds)
+        {
+            return TRUE;
+        }
+
+        LARGE_INTEGER DueTime = {};
+        DueTime.QuadPart = -static_cast<LONGLONG>(DelayMilliseconds) * 10000;
+        if (!::SetWaitableTimer(
+            g_TimerHandle,
+            &DueTime,
+            0,
+            nullptr,
+            nullptr,
+            FALSE))
+        {
+            return FALSE;
+        }
+
+        HANDLE WaitHandles[2] = {};
+        WaitHandles[0] = (INVALID_SOCKET == g_ClientSocket)
+            ? g_ListenerEvent
+            : g_ClientEvent;
+        WaitHandles[1] = g_TimerHandle;
+
+        DWORD WaitStatus = ::WaitForMultipleObjects(
+            2,
+            WaitHandles,
+            FALSE,
+            INFINITE);
+        ::CancelWaitableTimer(g_TimerHandle);
+
+        return (
+            WAIT_OBJECT_0 == WaitStatus ||
+            WAIT_OBJECT_0 + 1 == WaitStatus);
+    }
+
+    BOOL WINAPI ConsoleControlHandler(
+        _In_ DWORD ControlEvent)
+    {
+        if (CTRL_C_EVENT != ControlEvent &&
+            CTRL_BREAK_EVENT != ControlEvent &&
+            CTRL_CLOSE_EVENT != ControlEvent)
+        {
+            return FALSE;
+        }
+
+        ::InterlockedExchange(&g_StopRequested, 1);
         return TRUE;
     }
-    // This timer affects only this wait, not the system timer resolution.
-    LARGE_INTEGER Due;
-    Due.QuadPart = -((LONGLONG)Delay) * 10000; // Relative 100-ns units.
-    if (!::SetWaitableTimer(g_Timer, &Due, 0, nullptr, nullptr, FALSE))
-    {
-        return FALSE;
-    }
-    HANDLE Handles[2] =
-    {
-        (INVALID_SOCKET == g_Client) ? g_ListenerEvent : g_ClientEvent,
-        g_Timer
-    };
-    DWORD Result = ::WaitForMultipleObjects(2, Handles, FALSE, INFINITE);
-    ::CancelWaitableTimer(g_Timer);
-    return WAIT_OBJECT_0 == Result || WAIT_OBJECT_0 + 1 == Result;
-}
-
-static BOOL WINAPI ConsoleControl(DWORD Event)
-{
-    if (CTRL_C_EVENT != Event && CTRL_BREAK_EVENT != Event &&
-        CTRL_CLOSE_EVENT != Event)
-    {
-        return FALSE;
-    }
-    // Signal only; the main thread owns all Alice/socket I/O.
-    ::InterlockedExchange(&g_Stop, 1);
-    return TRUE;
 }
 
 int main()
 {
-    WSADATA Data;
-    if (::WSAStartup(MAKEWORD(2, 2), &Data))
+    std::printf(
+        "Mobility Alice for Windows (Development Use)"
+        " " MOBILITY_ALICE_VERSION_UTF8_STRING "\n"
+        "(c) Kenji Mouri. All rights reserved.\n\n");
+
+    WSADATA WsaData = {};
+    if (::WSAStartup(MAKEWORD(2, 2), &WsaData))
     {
-        ::fputs("WSAStartup failed.\n", stderr);
+        std::fprintf(stderr, "WSAStartup failed.\n");
         return 1;
     }
+
+    auto CleanupGuard = Mile::ScopeExitTaskHandler([&]()
+    {
+        ::DisconnectClient();
+        if (INVALID_SOCKET != g_ListenerSocket)
+        {
+            ::closesocket(g_ListenerSocket);
+            g_ListenerSocket = INVALID_SOCKET;
+        }
+        if (WSA_INVALID_EVENT != g_ClientEvent)
+        {
+            ::WSACloseEvent(g_ClientEvent);
+            g_ClientEvent = WSA_INVALID_EVENT;
+        }
+        if (WSA_INVALID_EVENT != g_ListenerEvent)
+        {
+            ::WSACloseEvent(g_ListenerEvent);
+            g_ListenerEvent = WSA_INVALID_EVENT;
+        }
+        if (g_TimerHandle)
+        {
+            ::CloseHandle(g_TimerHandle);
+            g_TimerHandle = nullptr;
+        }
+        ::WSACleanup();
+    });
+
     g_ListenerEvent = ::WSACreateEvent();
     g_ClientEvent = ::WSACreateEvent();
-    g_Timer = ::CreateWaitableTimerExW(
+    g_TimerHandle = ::CreateWaitableTimerExW(
         nullptr,
         nullptr,
         CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
         TIMER_MODIFY_STATE | SYNCHRONIZE);
-    if (!g_Timer && ERROR_INVALID_PARAMETER == ::GetLastError())
+    if (!g_TimerHandle && ERROR_INVALID_PARAMETER == ::GetLastError())
     {
-        g_Timer = ::CreateWaitableTimerW(nullptr, FALSE, nullptr);
-        ::fputs(
-            "High-resolution timer unavailable; audio pacing may be coarse.\n",
-            stderr);
+        g_TimerHandle = ::CreateWaitableTimerW(nullptr, FALSE, nullptr);
+        std::fprintf(
+            stderr,
+            "High-resolution timer unavailable; audio pacing may be coarse.\n");
     }
-    g_Listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    u_long Nonblocking = 1;
-    sockaddr_in Address = {};
-    Address.sin_family = AF_INET;
-    Address.sin_port = ::htons(13389);
-    Address.sin_addr.s_addr = ::htonl(INADDR_LOOPBACK);
-    int Result = 1;
-    if (INVALID_SOCKET != g_Listener &&
-        WSA_INVALID_EVENT != g_ListenerEvent &&
-        WSA_INVALID_EVENT != g_ClientEvent &&
-        g_Timer &&
-        !::ioctlsocket(g_Listener, FIONBIO, &Nonblocking) &&
-        !::bind(g_Listener, ((const sockaddr*)&Address), sizeof(Address)) &&
-        !::listen(g_Listener, 1) &&
-        !::WSAEventSelect(g_Listener, g_ListenerEvent, FD_ACCEPT) &&
-        ::QueryPerformanceFrequency(&g_Frequency) &&
-        ::SetConsoleCtrlHandler(::ConsoleControl, TRUE))
+
+    g_ListenerSocket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    u_long NonblockingMode = 1;
+    sockaddr_in ListenAddress = {};
+    ListenAddress.sin_family = AF_INET;
+    ListenAddress.sin_port = ::htons(13389);
+    ListenAddress.sin_addr.s_addr = ::htonl(INADDR_LOOPBACK);
+
+    if (INVALID_SOCKET == g_ListenerSocket ||
+        WSA_INVALID_EVENT == g_ListenerEvent ||
+        WSA_INVALID_EVENT == g_ClientEvent ||
+        !g_TimerHandle ||
+        ::ioctlsocket(g_ListenerSocket, FIONBIO, &NonblockingMode) ||
+        ::bind(
+            g_ListenerSocket,
+            reinterpret_cast<sockaddr const*>(&ListenAddress),
+            sizeof(ListenAddress)) ||
+        ::listen(g_ListenerSocket, 1) ||
+        ::WSAEventSelect(g_ListenerSocket, g_ListenerEvent, FD_ACCEPT) ||
+        !::SetConsoleCtrlHandler(&::ConsoleControlHandler, TRUE))
     {
-        ::puts("Mobility Alice - Windows console demo\n"
-            "Listening on 127.0.0.1:13389 (plaintext; no real credentials).\n"
-            "Connect: mstsc /v:127.0.0.1:13389; enable client audio.\n"
-            "In RDP: W / E or click a tile; C copies demo text.\n"
-            "Ctrl+C in this console stops the server.");
-        ::fflush(stdout);
-        Result = 0;
-        while (!::InterlockedCompareExchange(&g_Stop, 0, 0))
+        std::fprintf(stderr, "Cannot start Alice on 127.0.0.1:13389.\n");
+        return 1;
+    }
+
+    auto ConsoleHandlerGuard = Mile::ScopeExitTaskHandler([&]()
+    {
+        ::SetConsoleCtrlHandler(&::ConsoleControlHandler, FALSE);
+    });
+
+    std::printf(
+        "Listening on 127.0.0.1:13389 (plaintext; no real credentials).\n"
+        "Connect: mstsc /v:127.0.0.1:13389; enable client audio.\n"
+        "In RDP: W / E or click a tile; C copies demo text.\n"
+        "Ctrl+C in this console stops the server.\n");
+    std::fflush(stdout);
+
+    while (!::InterlockedCompareExchange(&g_StopRequested, 0, 0))
+    {
+        int DelayMilliseconds = ::RunServiceIteration();
+        if (DelayMilliseconds < 0 ||
+            !::WaitForEventsOrDeadline(DelayMilliseconds))
         {
-            int Delay = ::Service();
-            if (Delay < 0 || !::Wait(Delay))
-            {
-                ::fputs("Cannot wait for socket or audio deadline.\n", stderr);
-                Result = 1;
-                break;
-            }
+            std::fprintf(
+                stderr,
+                "Cannot wait for socket or audio deadline.\n");
+            return 1;
         }
-        ::SetConsoleCtrlHandler(::ConsoleControl, FALSE);
     }
-    else
-    {
-        ::fputs("Cannot start Alice on 127.0.0.1:13389.\n", stderr);
-    }
-    ::Disconnect();
-    if (INVALID_SOCKET != g_Listener)
-    {
-        ::closesocket(g_Listener);
-    }
-    if (WSA_INVALID_EVENT != g_ClientEvent)
-    {
-        ::WSACloseEvent(g_ClientEvent);
-    }
-    if (WSA_INVALID_EVENT != g_ListenerEvent)
-    {
-        ::WSACloseEvent(g_ListenerEvent);
-    }
-    if (g_Timer)
-    {
-        ::CloseHandle(g_Timer);
-    }
-    ::WSACleanup();
-    return Result;
+
+    return 0;
 }
