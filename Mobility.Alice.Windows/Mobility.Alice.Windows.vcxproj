@@ -22,6 +22,7 @@
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.Default.props" />
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.props" />
   <Import Project="..\Mobility.Core.Foundation\Mobility.Core.Foundation.props" />
+  <Import Project="..\Mobility.Alice\Mobility.Alice.props" />
   <ItemDefinitionGroup>
     <ClCompile>
       <RuntimeLibrary Condition="'$(UseDebugLibraries)' == 'true'">MultiThreadedDebug</RuntimeLibrary>
@@ -44,6 +45,9 @@
     <PackageReference Include="Mile.Windows.Helpers">
       <Version>1.0.1427</Version>
     </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="HelloWorldAudioData.h" />
   </ItemGroup>
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.targets" />
 </Project>
