@@ -6,8 +6,8 @@ Protocol (RDP) server for embedded and bare-metal environments.
 Note: In the following document, RDP refers to Microsoft Remote Desktop Protocol
 (RDP) in non-reference text for simplified descriptions.
 
-[Implementation](../Mobility.Alice)
-[Windows Demo](../Mobility.Alice.Windows/)
+- [Implementation](../Mobility.Alice)
+- [Windows Demo](../Mobility.Alice.Windows/)
 
 ## Why named Alice?
 
