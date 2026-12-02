@@ -16,21 +16,21 @@
 #include <Mile.Mobility.Portable.Types.h>
 #include <Mobility.Graphics.Core.h>
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVPcSpeakerSetTone(
+MO_EXTERN_C MO_VOID MOAPI MoRvPcSpeakerSetTone(
     _Mo_In_ MO_BOOL Enabled,
     _Mo_In_ MO_UINT16 PitDivisor);
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayCreate(
+MO_EXTERN_C MO_VOID MOAPI MoRvDisplayCreate(
     _Mo_In_ MO_INT16 Width,
     _Mo_In_ MO_INT16 Height,
     _Mo_Out_ PMO_GRAPHICS_FRAMEBUFFER FrameBuffer);
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayPresent(MO_VOID);
+MO_EXTERN_C MO_VOID MOAPI MoRvDisplayPresent(MO_VOID);
 
-MO_EXTERN_C MO_BOOL MOAPI MoRetroVDisplayReadKey(
+MO_EXTERN_C MO_BOOL MOAPI MoRvDisplayReadKey(
     _Mo_Out_ PMO_UINT16 KeyEvent);
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayDestroy(MO_VOID);
+MO_EXTERN_C MO_VOID MOAPI MoRvDisplayDestroy(MO_VOID);
 
 #include <stdint.h>
 #include <time.h>
@@ -381,7 +381,7 @@ static void update_pc_speaker(void)
         ? MO_TRUE
         : MO_FALSE;
 
-    MoRetroVPcSpeakerSetTone(enabled, CAST(uint16_t)mem[0x4AA]);
+    MoRvPcSpeakerSetTone(enabled, CAST(uint16_t)mem[0x4AA]);
 }
 
 // Emulator entry point
@@ -1024,7 +1024,7 @@ int main_8086tiny(int argc, char **argv)
                                 : (4 * i / GRAPHICS_X) % 4);
                     }
 
-                    MoRetroVDisplayCreate(
+                    MoRvDisplayCreate(
                         (MO_INT16)GRAPHICS_X,
                         (MO_INT16)GRAPHICS_Y,
                         &display_frame_buffer);
@@ -1073,12 +1073,12 @@ int main_8086tiny(int argc, char **argv)
                         rgb332_colors[(uint8_t)(packed_colors >> 24)];
                 }
 
-                MoRetroVDisplayPresent();
+                MoRvDisplayPresent();
             }
             else if (display_frame_buffer.Base)
             {
                 // The application has returned to text mode.
-                MoRetroVDisplayDestroy();
+                MoRvDisplayDestroy();
                 display_frame_buffer.Base = nullptr;
             }
         }
@@ -1105,7 +1105,7 @@ int main_8086tiny(int argc, char **argv)
             {
                 MO_UINT16 key_event = 0;
 
-                if (MoRetroVDisplayReadKey(&key_event))
+                if (MoRvDisplayReadKey(&key_event))
                 {
                     CAST(uint16_t)mem[0x4A6] = key_event;
 
@@ -1123,7 +1123,7 @@ int main_8086tiny(int argc, char **argv)
 
     if (display_frame_buffer.Base)
     {
-        MoRetroVDisplayDestroy();
+        MoRvDisplayDestroy();
         display_frame_buffer.Base = nullptr;
     }
 

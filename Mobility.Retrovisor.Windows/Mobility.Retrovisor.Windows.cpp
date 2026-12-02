@@ -41,7 +41,7 @@ namespace
 
     MO_UINT16 g_PcSpeakerPitDivisor = 0;
 
-    MO_BOOL MoRetroVPcSpeakerStopPlayback()
+    MO_BOOL MoRvPcSpeakerStopPlayback()
     {
         if (!g_PcSpeakerWaveHeaderPrepared)
         {
@@ -68,7 +68,7 @@ namespace
     }
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVPcSpeakerInitialize(MO_VOID)
+MO_EXTERN_C MO_VOID MOAPI MoRvPcSpeakerInitialize(MO_VOID)
 {
     WAVEFORMATEX WaveFormat = {};
 
@@ -95,7 +95,7 @@ MO_EXTERN_C MO_VOID MOAPI MoRetroVPcSpeakerInitialize(MO_VOID)
     g_PcSpeakerAvailable = MO_TRUE;
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVPcSpeakerSetTone(
+MO_EXTERN_C MO_VOID MOAPI MoRvPcSpeakerSetTone(
     _Mo_In_ MO_BOOL Enabled,
     _Mo_In_ MO_UINT16 PitDivisor)
 {
@@ -112,7 +112,7 @@ MO_EXTERN_C MO_VOID MOAPI MoRetroVPcSpeakerSetTone(
         return;
     }
 
-    if (!::MoRetroVPcSpeakerStopPlayback())
+    if (!::MoRvPcSpeakerStopPlayback())
     {
         g_PcSpeakerAvailable = MO_FALSE;
         return;
@@ -176,7 +176,7 @@ MO_EXTERN_C MO_VOID MOAPI MoRetroVPcSpeakerSetTone(
     g_PcSpeakerPitDivisor = PitDivisor;
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVPcSpeakerUninitialize(MO_VOID)
+MO_EXTERN_C MO_VOID MOAPI MoRvPcSpeakerUninitialize(MO_VOID)
 {
     if (!g_PcSpeakerWaveOut)
     {
@@ -228,7 +228,7 @@ namespace
     MO_UINT32 g_KeyboardQueueReadIndex = 0;
     MO_UINT32 g_KeyboardQueueWriteIndex = 0;
 
-    MO_VOID MoRetroVDisplayClearKeyboardQueue()
+    MO_VOID MoRvDisplayClearKeyboardQueue()
     {
         std::lock_guard<std::mutex> LockGuard(g_KeyboardQueueLock);
 
@@ -241,7 +241,7 @@ namespace
         }
     }
 
-    MO_VOID MoRetroVDisplayEnqueueKey(
+    MO_VOID MoRvDisplayEnqueueKey(
         _Mo_In_ MO_UINT16 KeyEvent)
     {
         std::lock_guard<std::mutex> LockGuard(g_KeyboardQueueLock);
@@ -256,7 +256,7 @@ namespace
         }
     }
 
-    MO_UINT16 MoRetroVDisplayTranslateKey(
+    MO_UINT16 MoRvDisplayTranslateKey(
         _In_ WPARAM wParam,
         _In_ LPARAM lParam)
     {
@@ -379,7 +379,7 @@ namespace
         return 0;
     }
 
-    MO_VOID MoRetroVDisplayProcessKey(
+    MO_VOID MoRvDisplayProcessKey(
         _In_ UINT uMsg,
         _In_ WPARAM wParam,
         _In_ LPARAM lParam)
@@ -398,13 +398,13 @@ namespace
             KeyCode = g_PressedKeys[VirtualKey];
             if (!KeyCode)
             {
-                KeyCode = ::MoRetroVDisplayTranslateKey(wParam, lParam);
+                KeyCode = ::MoRvDisplayTranslateKey(wParam, lParam);
             }
             g_PressedKeys[VirtualKey] = 0;
         }
         else
         {
-            KeyCode = ::MoRetroVDisplayTranslateKey(wParam, lParam);
+            KeyCode = ::MoRvDisplayTranslateKey(wParam, lParam);
             g_PressedKeys[VirtualKey] = KeyCode;
         }
         if (!KeyCode)
@@ -430,10 +430,10 @@ namespace
             KeyEvent |= 0x4000;
         }
 
-        ::MoRetroVDisplayEnqueueKey(KeyEvent);
+        ::MoRvDisplayEnqueueKey(KeyEvent);
     }
 
-    LRESULT CALLBACK MoRetroVDisplayWindowProcedure(
+    LRESULT CALLBACK MoRvDisplayWindowProcedure(
         _In_ HWND hWnd,
         _In_ UINT uMsg,
         _In_ WPARAM wParam,
@@ -445,7 +445,7 @@ namespace
         case WM_KEYUP:
         case WM_SYSKEYDOWN:
         case WM_SYSKEYUP:
-            ::MoRetroVDisplayProcessKey(uMsg, wParam, lParam);
+            ::MoRvDisplayProcessKey(uMsg, wParam, lParam);
             return 0;
         case WM_CHAR:
         case WM_SYSCHAR:
@@ -489,7 +489,7 @@ namespace
         return ::DefWindowProcW(hWnd, uMsg, wParam, lParam);
     }
 
-    DWORD WINAPI MoRetroVDisplayThreadProcedure(
+    DWORD WINAPI MoRvDisplayThreadProcedure(
         _In_ LPVOID lpThreadParameter)
     {
         UNREFERENCED_PARAMETER(lpThreadParameter);
@@ -499,7 +499,7 @@ namespace
         WNDCLASSEXW WindowClass = {};
         WindowClass.cbSize = sizeof(WindowClass);
         WindowClass.style = CS_HREDRAW | CS_VREDRAW;
-        WindowClass.lpfnWndProc = ::MoRetroVDisplayWindowProcedure;
+        WindowClass.lpfnWndProc = ::MoRvDisplayWindowProcedure;
         WindowClass.hInstance = InstanceHandle;
         WindowClass.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
         WindowClass.hbrBackground =
@@ -565,12 +565,12 @@ namespace
     }
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayCreate(
+MO_EXTERN_C MO_VOID MOAPI MoRvDisplayCreate(
     _Mo_In_ MO_INT16 Width,
     _Mo_In_ MO_INT16 Height,
     _Mo_Out_ PMO_GRAPHICS_FRAMEBUFFER FrameBuffer)
 {
-    ::MoRetroVDisplayClearKeyboardQueue();
+    ::MoRvDisplayClearKeyboardQueue();
 
     g_DisplayPixels.assign(
         static_cast<MO_UINTN>(Width) * Height,
@@ -597,7 +597,7 @@ MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayCreate(
         g_DisplayThread = ::MileCreateThread(
             nullptr,
             0,
-            ::MoRetroVDisplayThreadProcedure,
+            ::MoRvDisplayThreadProcedure,
             nullptr,
             0,
             nullptr);
@@ -614,7 +614,7 @@ MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayCreate(
     *FrameBuffer = g_DisplayFrameBuffer;
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayPresent(MO_VOID)
+MO_EXTERN_C MO_VOID MOAPI MoRvDisplayPresent(MO_VOID)
 {
     HWND WindowHandle = g_DisplayWindow;
     if (WindowHandle)
@@ -623,7 +623,7 @@ MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayPresent(MO_VOID)
     }
 }
 
-MO_EXTERN_C MO_BOOL MOAPI MoRetroVDisplayReadKey(
+MO_EXTERN_C MO_BOOL MOAPI MoRvDisplayReadKey(
     _Mo_Out_ PMO_UINT16 KeyEvent)
 {
     std::lock_guard<std::mutex> LockGuard(g_KeyboardQueueLock);
@@ -641,7 +641,7 @@ MO_EXTERN_C MO_BOOL MOAPI MoRetroVDisplayReadKey(
     return MO_TRUE;
 }
 
-MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayDestroy(MO_VOID)
+MO_EXTERN_C MO_VOID MOAPI MoRvDisplayDestroy(MO_VOID)
 {
     if (g_DisplayThread)
     {
@@ -662,7 +662,7 @@ MO_EXTERN_C MO_VOID MOAPI MoRetroVDisplayDestroy(MO_VOID)
     g_DisplayFrameBuffer = {};
     g_DisplayBitmapInformation = {};
 
-    ::MoRetroVDisplayClearKeyboardQueue();
+    ::MoRvDisplayClearKeyboardQueue();
 }
 
 extern "C" int main_8086tiny(int argc, char** argv);
@@ -685,13 +685,13 @@ int main()
     }
     ArgumentPointers.push_back(nullptr);
 
-    ::MoRetroVPcSpeakerInitialize();
+    ::MoRvPcSpeakerInitialize();
 
     int Result = ::main_8086tiny(
         static_cast<int>(Arguments.size()),
         ArgumentPointers.data());
 
-    ::MoRetroVPcSpeakerUninitialize();
+    ::MoRvPcSpeakerUninitialize();
 
     return Result;
 }
