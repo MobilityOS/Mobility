@@ -29,7 +29,11 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="Bios.h" />
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="8086tiny.c" />
+    <ClCompile Include="Bios.c" />
     <ClCompile Include="Mobility.Retrovisor.Windows.cpp" />
   </ItemGroup>
   <ItemGroup>
