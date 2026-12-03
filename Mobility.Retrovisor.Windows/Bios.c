@@ -31,35 +31,10 @@ static const MO_UINT8 g_BiosAsciiToScancodeTable[128] =
     0x29, 0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22,
     0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18,
     0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11,
-    0x2D, 0x15, 0x2C, 0x1A, 0x2B, 0x1B, 0x29, 0x0E
+    0x2D, 0x15, 0x2C, 0x1A, 0x2B, 0x1B, 0x29, 0x53
 };
 
-static const MO_UINT8 g_BiosAsciiToShiftTable[128] =
-{
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0
-};
-
-static const MO_UINT8 g_BiosCgaToAnsiColorTable[8] =
-{
-    30, 34, 32, 36, 31, 35, 33, 37
-};
-
-static const MO_UINT8 g_BiosLowAsciiPrintableTable[32] =
-{
-    ' ', 250, 250, 250, 250, 250, 250, 250,
-    250, 250, 250, 250, 250, 250, 250, 250,
-    '>', '<', '|', '!', '|', '$', 250, '|',
-    '^', 'v', '>', '<', '-', '-', '^', 'v'
-};
-
-static const MO_UINT8 g_BiosUnixCursorScancodeTable[4] =
+static const MO_UINT8 g_BiosCursorKeyScancodeTable[4] =
 {
     0x48, 0x50, 0x4D, 0x4B
 };
@@ -251,7 +226,7 @@ static MO_VOID BiosWritePort8(
     }
 }
 
-static MO_VOID BiosPutChar(
+static MO_VOID BiosPutConsoleDebugChar(
     _Mo_In_ PBIOS_CONTEXT Context,
     _Mo_In_ MO_UINT8 Character)
 {
@@ -263,53 +238,364 @@ static MO_VOID BiosPutChar(
     }
 }
 
-static MO_VOID BiosPutString(
-    _Mo_In_ PBIOS_CONTEXT Context,
-    _Mo_In_ MO_CONSTANT_STRING String)
+static MO_BOOL BiosIsCgaGraphicsMode(
+    _Mo_In_ MO_UINT8 VideoMode)
 {
-    while (*String != '\0')
+    return (VideoMode == 4U || VideoMode == 5U || VideoMode == 6U)
+        ? MO_TRUE
+        : MO_FALSE;
+}
+
+static MO_VOID BiosSampleGlyphTo8x8(
+    _Mo_In_ PBIOS_CONTEXT Context,
+    _Mo_In_ MO_UINT8 Character,
+    _Mo_Out_ PMO_UINT8 OutRows8)
+{
+    MO_UINT8 SrcHeight = 0U;
+    const MO_UINT8* SrcRows = MO_NULL;
+    MO_UINT8 DestRow = 0U;
+
+    if (Context->Callbacks.QueryFontGlyph != MO_NULL)
     {
-        BiosPutChar(Context, (MO_UINT8)(*String));
-        ++String;
+        SrcRows = Context->Callbacks.QueryFontGlyph(Character, &SrcHeight);
+    }
+
+    for (DestRow = 0U; DestRow < 8U; ++DestRow)
+    {
+        MO_UINT8 Combined = 0U;
+        if (SrcRows != MO_NULL && SrcHeight > 0U)
+        {
+            MO_UINT32 StartY = ((MO_UINT32)DestRow * SrcHeight) / 8U;
+            MO_UINT32 EndY = (((MO_UINT32)DestRow + 1U) * SrcHeight) / 8U;
+            MO_UINT32 SrcY = 0U;
+
+            if (EndY <= StartY)
+            {
+                EndY = StartY + 1U;
+            }
+            for (SrcY = StartY; SrcY < EndY && SrcY < SrcHeight; ++SrcY)
+            {
+                Combined = (MO_UINT8)(Combined | SrcRows[SrcY]);
+            }
+        }
+        OutRows8[DestRow] = Combined;
     }
 }
 
-static MO_VOID BiosPutDecimalByte(
-    _Mo_In_ PBIOS_CONTEXT Context,
-    _Mo_In_ MO_UINT8 Value)
-{
-    MO_UINT8 Tens = (MO_UINT8)(Value / 10U);
-    MO_UINT8 Ones = (MO_UINT8)(Value % 10U);
-
-    if (Tens != 0)
-    {
-        BiosPutChar(Context, (MO_UINT8)('0' + Tens));
-    }
-    BiosPutChar(Context, (MO_UINT8)('0' + Ones));
-}
-
-static MO_VOID BiosAnsiShowCursor(
-    _Mo_In_ PBIOS_CONTEXT Context)
-{
-    BiosPutString(Context, "\x1B[?25h");
-}
-
-static MO_VOID BiosAnsiHideCursor(
-    _Mo_In_ PBIOS_CONTEXT Context)
-{
-    BiosPutString(Context, "\x1B[?25l");
-}
-
-static MO_VOID BiosAnsiSetCursorPosition(
-    _Mo_In_ PBIOS_CONTEXT Context,
+MO_EXTERN_C MO_UINT32 MOAPI BiosComputeCgaCellSignature(
+    _Mo_In_ const MO_UINT8* CgaVramBase,
+    _Mo_In_ MO_UINT8 VideoMode,
     _Mo_In_ MO_UINT8 Row,
     _Mo_In_ MO_UINT8 Column)
 {
-    BiosPutString(Context, "\x1B[");
-    BiosPutDecimalByte(Context, (MO_UINT8)(Row + 1U));
-    BiosPutChar(Context, ';');
-    BiosPutDecimalByte(Context, (MO_UINT8)(Column + 1U));
-    BiosPutChar(Context, 'H');
+    MO_UINT32 Hash = 2166136261U;
+    MO_UINT8 BytesPerCol = (VideoMode == 6U) ? 1U : 2U;
+    MO_UINT8 MaxCols = (VideoMode == 6U)
+        ? BIOS_TEXT_COLUMNS
+        : BIOS_CGA_MEDRES_COLUMNS;
+    MO_UINT8 Scan = 0U;
+
+    if (Row >= BIOS_TEXT_ROWS || Column >= MaxCols)
+    {
+        return 0U;
+    }
+
+    for (Scan = 0U; Scan < 8U; ++Scan)
+    {
+        MO_UINT32 Y = (MO_UINT32)Row * 8U + Scan;
+        MO_UINT32 Offset = ((Y & 1U) ? 0x2000U : 0x0000U) +
+            (Y >> 1) * 80U + (MO_UINT32)Column * BytesPerCol;
+        Hash = (Hash ^ CgaVramBase[Offset]) * 16777619U;
+        if (BytesPerCol == 2U)
+        {
+            Hash = (Hash ^ CgaVramBase[Offset + 1U]) * 16777619U;
+        }
+    }
+
+    return Hash;
+}
+
+static MO_VOID BiosDrawCgaGraphicsChar(
+    _Mo_InOut_ PBIOS_CONTEXT Context,
+    _Mo_In_ MO_UINT8 VideoMode,
+    _Mo_In_ MO_UINT8 Row,
+    _Mo_In_ MO_UINT8 Column,
+    _Mo_In_ MO_UINT8 Character,
+    _Mo_In_ MO_UINT8 Attribute,
+    _Mo_In_ MO_BOOL OpaqueBackground)
+{
+    PMO_UINT8 CgaVram = Context->MemoryBase + BIOS_TEXT_VRAM_PHYSICAL_BASE;
+    PBIOS_REAL_MODE_VECTOR Ivt = BiosGetIvt(Context);
+    const MO_UINT8* Glyph8 = MO_NULL;
+    MO_UINT8 MaxCols = (VideoMode == 6U)
+        ? BIOS_TEXT_COLUMNS
+        : BIOS_CGA_MEDRES_COLUMNS;
+    MO_BOOL XorMode = ((Attribute & 0x80U) != 0U) ? MO_TRUE : MO_FALSE;
+    MO_UINT8 Scan = 0U;
+
+    if (Row >= BIOS_TEXT_ROWS || Column >= MaxCols)
+    {
+        return;
+    }
+
+    if (Character < 0x80U)
+    {
+        Glyph8 = Context->MemoryBase + BIOS_SYSTEM_ROM_PHYSICAL_BASE +
+            BIOS_CGA_FONT_OFFSET + ((MO_UINT32)Character * 8U);
+    }
+    else
+    {
+        MO_UINT32 Font1F = BiosMakePhysicalAddress(
+            Ivt[0x1FU].Segment,
+            Ivt[0x1FU].Offset);
+        Glyph8 = Context->MemoryBase +
+            ((Font1F + ((MO_UINT32)(Character - 0x80U) * 8U)) & 0xFFFFFU);
+    }
+
+    for (Scan = 0U; Scan < 8U; ++Scan)
+    {
+        MO_UINT32 Y = (MO_UINT32)Row * 8U + Scan;
+        MO_UINT32 BankBase = ((Y & 1U) ? 0x2000U : 0x0000U) + (Y >> 1) * 80U;
+        MO_UINT8 Bits = Glyph8[Scan];
+
+        if (VideoMode == 6U)
+        {
+            MO_UINT8 OutByte = ((Attribute & 0x01U) != 0U) ? Bits : 0x00U;
+            if (XorMode)
+            {
+                CgaVram[BankBase + Column] ^= OutByte;
+            }
+            else
+            {
+                CgaVram[BankBase + Column] = OutByte;
+            }
+        }
+        else
+        {
+            MO_UINT8 Color2 = (MO_UINT8)(Attribute & 0x03U);
+            MO_UINT16 Expanded = 0U;
+            MO_UINT8 BitIndex = 0U;
+
+            for (BitIndex = 0U; BitIndex < 8U; ++BitIndex)
+            {
+                Expanded = (MO_UINT16)(Expanded << 2);
+                if ((Bits & (MO_UINT8)(0x80U >> BitIndex)) != 0U)
+                {
+                    Expanded = (MO_UINT16)(Expanded | Color2);
+                }
+            }
+
+            if (XorMode)
+            {
+                CgaVram[BankBase + (MO_UINT32)Column * 2U] ^=
+                    (MO_UINT8)(Expanded >> 8);
+                CgaVram[BankBase + (MO_UINT32)Column * 2U + 1U] ^=
+                    (MO_UINT8)(Expanded & 0xFFU);
+            }
+            else
+            {
+                CgaVram[BankBase + (MO_UINT32)Column * 2U] =
+                    (MO_UINT8)(Expanded >> 8);
+                CgaVram[BankBase + (MO_UINT32)Column * 2U + 1U] =
+                    (MO_UINT8)(Expanded & 0xFFU);
+            }
+        }
+    }
+
+    {
+        PBIOS_GRAPHICS_TEXT_CELL Cell =
+            &Context->GraphicsTextCells[(MO_UINT32)Row * BIOS_TEXT_COLUMNS +
+                Column];
+        Cell->Valid = (MO_UINT8)(XorMode ? 0U : 1U);
+        Cell->Character = Character;
+        Cell->Attribute = Attribute;
+        Cell->OpaqueBackground = (MO_UINT8)(OpaqueBackground ? 1U : 0U);
+        Cell->VramChecksum = BiosComputeCgaCellSignature(
+            CgaVram,
+            VideoMode,
+            Row,
+            Column);
+    }
+}
+
+static MO_VOID BiosScrollCgaGraphicsWindow(
+    _Mo_InOut_ PBIOS_CONTEXT Context,
+    _Mo_In_ MO_UINT8 VideoMode,
+    _Mo_In_ MO_BOOL ScrollDown,
+    _Mo_In_ MO_UINT8 LineCount,
+    _Mo_In_ MO_UINT8 FillAttribute,
+    _Mo_In_ MO_UINT8 TopRow,
+    _Mo_In_ MO_UINT8 LeftColumn,
+    _Mo_In_ MO_UINT8 BottomRow,
+    _Mo_In_ MO_UINT8 RightColumn)
+{
+    PMO_UINT8 CgaVram = Context->MemoryBase + BIOS_TEXT_VRAM_PHYSICAL_BASE;
+    MO_UINT8 MaxCols = (VideoMode == 6U)
+        ? BIOS_TEXT_COLUMNS
+        : BIOS_CGA_MEDRES_COLUMNS;
+    MO_UINT8 BytesPerCol = (VideoMode == 6U) ? 1U : 2U;
+    MO_UINT8 ClampedBottom = (BottomRow >= BIOS_TEXT_ROWS)
+        ? (BIOS_TEXT_ROWS - 1U)
+        : BottomRow;
+    MO_UINT8 ClampedRight = (RightColumn >= MaxCols)
+        ? (MO_UINT8)(MaxCols - 1U)
+        : RightColumn;
+    MO_UINT8 FillByte = 0U;
+    MO_UINT8 Step = 0U;
+    MO_UINT8 Row = 0U;
+    MO_UINT8 Col = 0U;
+    MO_UINT8 Scan = 0U;
+
+    if (TopRow > ClampedBottom || LeftColumn > ClampedRight)
+    {
+        return;
+    }
+
+    if (VideoMode == 6U)
+    {
+        FillByte = ((FillAttribute & 0x01U) != 0U) ? 0xFFU : 0x00U;
+    }
+    else
+    {
+        MO_UINT8 C2 = (MO_UINT8)(FillAttribute & 0x03U);
+        FillByte = (MO_UINT8)((C2 << 6) | (C2 << 4) | (C2 << 2) | C2);
+    }
+
+    if (LineCount == 0U || LineCount > (MO_UINT8)(ClampedBottom - TopRow))
+    {
+        for (Row = TopRow; Row <= ClampedBottom; ++Row)
+        {
+            for (Scan = 0U; Scan < 8U; ++Scan)
+            {
+                MO_UINT32 Y = (MO_UINT32)Row * 8U + Scan;
+                MO_UINT32 Base = ((Y & 1U) ? 0x2000U : 0x0000U) +
+                    (Y >> 1) * 80U + (MO_UINT32)LeftColumn * BytesPerCol;
+                MO_UINT32 WidthBytes = (MO_UINT32)(
+                    ClampedRight - LeftColumn + 1U) * BytesPerCol;
+                MO_UINT32 B = 0U;
+                for (B = 0U; B < WidthBytes; ++B)
+                {
+                    CgaVram[Base + B] = FillByte;
+                }
+            }
+            for (Col = LeftColumn; Col <= ClampedRight; ++Col)
+            {
+                Context->GraphicsTextCells[
+                    (MO_UINT32)Row * BIOS_TEXT_COLUMNS + Col].Valid = 0U;
+            }
+        }
+        return;
+    }
+
+    for (Step = 0U; Step < LineCount; ++Step)
+    {
+        if (!ScrollDown)
+        {
+            for (Row = TopRow; Row < ClampedBottom; ++Row)
+            {
+                for (Scan = 0U; Scan < 8U; ++Scan)
+                {
+                    MO_UINT32 DestY = (MO_UINT32)Row * 8U + Scan;
+                    MO_UINT32 SrcY = DestY + 8U;
+                    MO_UINT32 DestBase = ((DestY & 1U) ? 0x2000U : 0x0000U) +
+                        (DestY >> 1) * 80U +
+                        (MO_UINT32)LeftColumn * BytesPerCol;
+                    MO_UINT32 SrcBase = ((SrcY & 1U) ? 0x2000U : 0x0000U) +
+                        (SrcY >> 1) * 80U +
+                        (MO_UINT32)LeftColumn * BytesPerCol;
+                    MO_UINT32 WidthBytes = (MO_UINT32)(
+                        ClampedRight - LeftColumn + 1U) * BytesPerCol;
+                    MO_UINT32 B = 0U;
+                    for (B = 0U; B < WidthBytes; ++B)
+                    {
+                        CgaVram[DestBase + B] = CgaVram[SrcBase + B];
+                    }
+                }
+                for (Col = LeftColumn; Col <= ClampedRight; ++Col)
+                {
+                    Context->GraphicsTextCells[
+                        (MO_UINT32)Row * BIOS_TEXT_COLUMNS + Col] =
+                        Context->GraphicsTextCells[
+                            (MO_UINT32)(Row + 1U) * BIOS_TEXT_COLUMNS + Col];
+                }
+            }
+            {
+                MO_UINT8 FillRow = ClampedBottom;
+                for (Scan = 0U; Scan < 8U; ++Scan)
+                {
+                    MO_UINT32 Y = (MO_UINT32)FillRow * 8U + Scan;
+                    MO_UINT32 Base = ((Y & 1U) ? 0x2000U : 0x0000U) +
+                        (Y >> 1) * 80U + (MO_UINT32)LeftColumn * BytesPerCol;
+                    MO_UINT32 WidthBytes = (MO_UINT32)(
+                        ClampedRight - LeftColumn + 1U) * BytesPerCol;
+                    MO_UINT32 B = 0U;
+                    for (B = 0U; B < WidthBytes; ++B)
+                    {
+                        CgaVram[Base + B] = FillByte;
+                    }
+                }
+                for (Col = LeftColumn; Col <= ClampedRight; ++Col)
+                {
+                    Context->GraphicsTextCells[
+                        (MO_UINT32)FillRow * BIOS_TEXT_COLUMNS + Col].Valid =
+                            0U;
+                }
+            }
+        }
+        else
+        {
+            for (Row = ClampedBottom; Row > TopRow; --Row)
+            {
+                for (Scan = 0U; Scan < 8U; ++Scan)
+                {
+                    MO_UINT32 DestY = (MO_UINT32)Row * 8U + Scan;
+                    MO_UINT32 SrcY = DestY - 8U;
+                    MO_UINT32 DestBase = ((DestY & 1U) ? 0x2000U : 0x0000U) +
+                        (DestY >> 1) * 80U +
+                        (MO_UINT32)LeftColumn * BytesPerCol;
+                    MO_UINT32 SrcBase = ((SrcY & 1U) ? 0x2000U : 0x0000U) +
+                        (SrcY >> 1) * 80U +
+                        (MO_UINT32)LeftColumn * BytesPerCol;
+                    MO_UINT32 WidthBytes = (MO_UINT32)(
+                        ClampedRight - LeftColumn + 1U) * BytesPerCol;
+                    MO_UINT32 B = 0U;
+                    for (B = 0U; B < WidthBytes; ++B)
+                    {
+                        CgaVram[DestBase + B] = CgaVram[SrcBase + B];
+                    }
+                }
+                for (Col = LeftColumn; Col <= ClampedRight; ++Col)
+                {
+                    Context->GraphicsTextCells[
+                        (MO_UINT32)Row * BIOS_TEXT_COLUMNS + Col] =
+                        Context->GraphicsTextCells[
+                            (MO_UINT32)(Row - 1U) * BIOS_TEXT_COLUMNS + Col];
+                }
+            }
+            {
+                MO_UINT8 FillRow = TopRow;
+                for (Scan = 0U; Scan < 8U; ++Scan)
+                {
+                    MO_UINT32 Y = (MO_UINT32)FillRow * 8U + Scan;
+                    MO_UINT32 Base = ((Y & 1U) ? 0x2000U : 0x0000U) +
+                        (Y >> 1) * 80U + (MO_UINT32)LeftColumn * BytesPerCol;
+                    MO_UINT32 WidthBytes = (MO_UINT32)(
+                        ClampedRight - LeftColumn + 1U) * BytesPerCol;
+                    MO_UINT32 B = 0U;
+                    for (B = 0U; B < WidthBytes; ++B)
+                    {
+                        CgaVram[Base + B] = FillByte;
+                    }
+                }
+                for (Col = LeftColumn; Col <= ClampedRight; ++Col)
+                {
+                    Context->GraphicsTextCells[
+                        (MO_UINT32)FillRow * BIOS_TEXT_COLUMNS + Col].Valid =
+                            0U;
+                }
+            }
+        }
+    }
 }
 
 static MO_UINT8 BiosBinaryToBcd8(
@@ -430,23 +716,6 @@ static MO_VOID BiosDeliverScancode(
     }
 }
 
-static MO_VOID BiosPressAndReleaseKey(
-    _Mo_In_ PBIOS_CONTEXT Context,
-    _Mo_In_ MO_UINT8 Scancode)
-{
-    PBIOS_DATA_AREA Bda = BiosGetBda(Context);
-
-    if (Bda->KeyNowDownScancode != 0)
-    {
-        BiosDeliverScancode(
-            Context,
-            (MO_UINT8)(Bda->KeyNowDownScancode + 0x80U));
-    }
-
-    Bda->KeyNowDownScancode = Scancode;
-    BiosDeliverScancode(Context, Scancode);
-}
-
 static MO_UINT32 BiosConvertChsToLba(
     _Mo_In_ PBIOS_CONTEXT Context,
     _Mo_In_ MO_UINT8 DiskBackendIndex,
@@ -472,42 +741,23 @@ static MO_UINT32 BiosConvertChsToLba(
         SectorZeroBased;
 }
 
-static MO_VOID BiosEmitAnsiBackgroundFromAttribute(
-    _Mo_In_ PBIOS_CONTEXT Context,
-    _Mo_In_ MO_UINT8 Attribute)
-{
-    MO_UINT8 BgIndex = (MO_UINT8)((Attribute >> 4) & 0x07U);
-    MO_UINT8 AnsiBackground =
-        (MO_UINT8)(g_BiosCgaToAnsiColorTable[BgIndex] + 10U);
-
-    BiosPutString(Context, "\x1B[");
-    BiosPutDecimalByte(Context, AnsiBackground);
-    BiosPutChar(Context, 'm');
-}
-
 static MO_VOID BiosClearScreen(
     _Mo_In_ PBIOS_CONTEXT Context,
     _Mo_In_ MO_UINT8 Attribute)
 {
     PBIOS_DATA_AREA Bda = BiosGetBda(Context);
     PMO_UINT16 TextVram = BiosGetTextVram(Context);
-    MO_UINT16 BlankWord = (MO_UINT16)(((MO_UINT16)Attribute) << 8);
-
-    BiosPutString(Context, "\x1B[r\x1B[0m");
-    BiosEmitAnsiBackgroundFromAttribute(Context, Attribute);
+    MO_UINT16 BlankWord = (MO_UINT16)((((MO_UINT16)Attribute) << 8) | 0x20U);
 
     Bda->CursorColumn = 0;
     Bda->CrtCursorColumn = 0;
     Bda->CursorRow = 0;
     Bda->CrtCursorRow = 0;
 
-    BiosPutString(Context, "\x1B[2J\x1B[1;1H");
-
-    BiosFillWords(TextVram, BlankWord, BIOS_TEXT_CELL_COUNT);
-    BiosFillWords(Context->TextShadowBuffer, BlankWord, BIOS_TEXT_CELL_COUNT);
-    BiosFillWords(Context->CursorCharBuffer, BlankWord, BIOS_TEXT_CELL_COUNT);
-
-    Context->VramDirty = MO_TRUE;
+    BiosFillWords(
+        TextVram + (Bda->VideoMemoryWordOffset & 0x3FFFU),
+        BlankWord,
+        BIOS_TEXT_CELL_COUNT);
 }
 
 static MO_VOID BiosScrollWindowVram(
@@ -520,44 +770,69 @@ static MO_VOID BiosScrollWindowVram(
     _Mo_In_ MO_UINT8 BottomRow,
     _Mo_In_ MO_UINT8 RightColumn)
 {
+    PBIOS_DATA_AREA Bda = BiosGetBda(Context);
     PMO_UINT16 TextVram = BiosGetTextVram(Context);
-    MO_UINT16 BlankWord = (MO_UINT16)(((MO_UINT16)Attribute) << 8);
+    MO_UINT32 PageWordBase = Bda->VideoMemoryWordOffset & 0x3FFFU;
+    MO_UINT16 BlankWord = (MO_UINT16)((((MO_UINT16)Attribute) << 8) | 0x20U);
+    MO_UINT8 ClampedBottom = (BottomRow >= BIOS_TEXT_ROWS)
+        ? (BIOS_TEXT_ROWS - 1U)
+        : BottomRow;
+    MO_UINT8 ClampedRight = (RightColumn >= BIOS_TEXT_COLUMNS)
+        ? (BIOS_TEXT_COLUMNS - 1U)
+        : RightColumn;
     MO_UINT16 CopyColumns = 0;
     MO_UINT8 Step = 0;
     MO_UINT8 Row = 0;
     MO_UINT16 Col = 0;
 
-    Context->VramDirty = MO_TRUE;
-    if (LineCount == 0 || RightColumn < LeftColumn)
+    if (TopRow > ClampedBottom || LeftColumn > ClampedRight)
     {
         return;
     }
 
-    CopyColumns = (MO_UINT16)((MO_UINT16)RightColumn - LeftColumn + 1U);
+    CopyColumns = (MO_UINT16)((MO_UINT16)ClampedRight - LeftColumn + 1U);
+
+    if (LineCount == 0U ||
+        LineCount > (MO_UINT8)(ClampedBottom - TopRow))
+    {
+        for (Row = TopRow; Row <= ClampedBottom; ++Row)
+        {
+            MO_UINT32 RowBase =
+                PageWordBase + (MO_UINT32)Row * BIOS_TEXT_COLUMNS + LeftColumn;
+            for (Col = 0; Col < CopyColumns; ++Col)
+            {
+                if ((RowBase + Col) < 0x8000U)
+                {
+                    TextVram[RowBase + Col] = BlankWord;
+                }
+            }
+        }
+        return;
+    }
 
     for (Step = 0; Step < LineCount; ++Step)
     {
         if (!ScrollDown)
         {
-            for (Row = TopRow; Row < BottomRow; ++Row)
+            for (Row = TopRow; Row < ClampedBottom; ++Row)
             {
-                MO_UINT32 DestBase =
+                MO_UINT32 DestBase = PageWordBase +
                     (MO_UINT32)Row * BIOS_TEXT_COLUMNS + LeftColumn;
                 MO_UINT32 SrcBase = DestBase + BIOS_TEXT_COLUMNS;
                 for (Col = 0; Col < CopyColumns; ++Col)
                 {
-                    if ((DestBase + Col) < 0x4000U && (SrcBase + Col) < 0x4000U)
+                    if ((DestBase + Col) < 0x8000U && (SrcBase + Col) < 0x8000U)
                     {
                         TextVram[DestBase + Col] = TextVram[SrcBase + Col];
                     }
                 }
             }
             {
-                MO_UINT32 FillRow = (TopRow >= BottomRow) ? TopRow : BottomRow;
-                MO_UINT32 FillBase = FillRow * BIOS_TEXT_COLUMNS + LeftColumn;
+                MO_UINT32 FillBase = PageWordBase +
+                    (MO_UINT32)ClampedBottom * BIOS_TEXT_COLUMNS + LeftColumn;
                 for (Col = 0; Col < CopyColumns; ++Col)
                 {
-                    if ((FillBase + Col) < 0x4000U)
+                    if ((FillBase + Col) < 0x8000U)
                     {
                         TextVram[FillBase + Col] = BlankWord;
                     }
@@ -566,25 +841,25 @@ static MO_VOID BiosScrollWindowVram(
         }
         else
         {
-            for (Row = BottomRow; Row > TopRow; --Row)
+            for (Row = ClampedBottom; Row > TopRow; --Row)
             {
-                MO_UINT32 DestBase =
+                MO_UINT32 DestBase = PageWordBase +
                     (MO_UINT32)Row * BIOS_TEXT_COLUMNS + LeftColumn;
                 MO_UINT32 SrcBase = DestBase - BIOS_TEXT_COLUMNS;
                 for (Col = 0; Col < CopyColumns; ++Col)
                 {
-                    if ((DestBase + Col) < 0x4000U && (SrcBase + Col) < 0x4000U)
+                    if ((DestBase + Col) < 0x8000U && (SrcBase + Col) < 0x8000U)
                     {
                         TextVram[DestBase + Col] = TextVram[SrcBase + Col];
                     }
                 }
             }
             {
-                MO_UINT32 FillRow = (TopRow >= BottomRow) ? BottomRow : TopRow;
-                MO_UINT32 FillBase = FillRow * BIOS_TEXT_COLUMNS + LeftColumn;
+                MO_UINT32 FillBase = PageWordBase +
+                    (MO_UINT32)TopRow * BIOS_TEXT_COLUMNS + LeftColumn;
                 for (Col = 0; Col < CopyColumns; ++Col)
                 {
-                    if ((FillBase + Col) < 0x4000U)
+                    if ((FillBase + Col) < 0x8000U)
                     {
                         TextVram[FillBase + Col] = BlankWord;
                     }
@@ -592,181 +867,6 @@ static MO_VOID BiosScrollWindowVram(
             }
         }
     }
-}
-
-static MO_VOID BiosUpdateTextVideoDriver(
-    _Mo_In_ PBIOS_CONTEXT Context)
-{
-    PBIOS_DATA_AREA Bda = BiosGetBda(Context);
-    PMO_UINT16 VramWords = BiosGetTextVram(Context);
-    MO_UINT16 BaseWordOffset = Bda->VideoMemoryWordOffset;
-    MO_BOOL AllBlank = MO_TRUE;
-    MO_BOOL AnyDiff = MO_FALSE;
-    MO_UINTN Index = 0;
-    MO_UINT8 Row = 0;
-
-    if (Context->VmemInUpdate)
-    {
-        return;
-    }
-
-    ++Context->VmemTickCounter;
-    if (Context->VmemTickCounter != 8U)
-    {
-        return;
-    }
-
-    Context->VmemTickCounter = 0;
-    if ((BiosReadPort8(Context, BIOS_PORT_HGC_MODE) & 0x02U) != 0)
-    {
-        return;
-    }
-
-    Context->VmemInUpdate = MO_TRUE;
-
-    for (Index = 0; Index < BIOS_TEXT_CELL_COUNT; ++Index)
-    {
-        MO_UINT16 Cell = VramWords[(BaseWordOffset + Index) & 0x7FFFU];
-        if (Cell != 0x0700U)
-        {
-            AllBlank = MO_FALSE;
-        }
-        if (Cell != Context->TextShadowBuffer[Index])
-        {
-            AnyDiff = MO_TRUE;
-        }
-    }
-
-    if (AllBlank)
-    {
-        Context->VramDirty = MO_FALSE;
-        Context->VmemInUpdate = MO_FALSE;
-        return;
-    }
-
-    if (!Context->VramDirty && !AnyDiff)
-    {
-        if (Bda->CrtCursorRow != Context->LastCrtCursorY ||
-            Bda->CrtCursorColumn != Context->LastCrtCursorX)
-        {
-            goto RestoreCursor;
-        }
-        Context->VramDirty = MO_FALSE;
-        Context->VmemInUpdate = MO_FALSE;
-        return;
-    }
-
-    Context->InternalCursorX = 0xFFU;
-    Context->InternalCursorY = 0xFFU;
-    if (Bda->CursorVisible != 0)
-    {
-        BiosAnsiHideCursor(Context);
-    }
-    Context->LastAttribute = 0xFFU;
-
-    for (Row = 0; Row < BIOS_TEXT_ROWS; ++Row)
-    {
-        MO_UINTN RowOffset = (MO_UINTN)Row * BIOS_TEXT_COLUMNS;
-        MO_UINT8 FirstChangedCol = 0;
-        MO_UINT8 Col = 0;
-
-        if (!Context->VramDirty)
-        {
-            FirstChangedCol = BIOS_TEXT_COLUMNS;
-            for (Col = 0; Col < BIOS_TEXT_COLUMNS; ++Col)
-            {
-                MO_UINT16 VramCell = VramWords[
-                    (BaseWordOffset + RowOffset + Col) & 0x7FFFU];
-                if (VramCell != Context->TextShadowBuffer[RowOffset + Col])
-                {
-                    if (FirstChangedCol == BIOS_TEXT_COLUMNS)
-                    {
-                        FirstChangedCol = Col;
-                    }
-                    Context->TextShadowBuffer[RowOffset + Col] = VramCell;
-                }
-            }
-            if (FirstChangedCol == BIOS_TEXT_COLUMNS)
-            {
-                continue;
-            }
-        }
-
-        for (Col = FirstChangedCol; Col < BIOS_TEXT_COLUMNS; ++Col)
-        {
-            MO_UINT16 Cell = VramWords[
-                (BaseWordOffset + RowOffset + Col) & 0x7FFFU];
-            MO_UINT8 CharByte = (MO_UINT8)(Cell & 0xFFU);
-            MO_UINT8 AttribByte = (MO_UINT8)((Cell >> 8) & 0xFFU);
-
-            Context->TextShadowBuffer[RowOffset + Col] = Cell;
-            if (CharByte == 0)
-            {
-                continue;
-            }
-
-            if (Row != Context->InternalCursorY ||
-                (MO_UINT8)(Col - 1U) != Context->InternalCursorX)
-            {
-                BiosAnsiSetCursorPosition(Context, Row, Col);
-                Context->InternalCursorY = Row;
-            }
-            Context->InternalCursorX = Col;
-
-            if (AttribByte != Context->LastAttribute)
-            {
-                MO_UINT8 Bright = (MO_UINT8)((AttribByte >> 3) & 0x01U);
-                MO_UINT8 FgAnsi =
-                    g_BiosCgaToAnsiColorTable[AttribByte & 0x07U];
-                MO_UINT8 BgAnsi = (MO_UINT8)(
-                    g_BiosCgaToAnsiColorTable[(AttribByte >> 4) & 0x07U] + 10U);
-
-                Context->LastAttribute = AttribByte;
-                BiosPutString(Context, "\x1B[");
-                BiosPutDecimalByte(Context, Bright);
-                BiosPutChar(Context, ';');
-                BiosPutDecimalByte(Context, FgAnsi);
-                BiosPutChar(Context, ';');
-                BiosPutDecimalByte(Context, BgAnsi);
-                BiosPutChar(Context, 'm');
-            }
-
-            if (CharByte < 32U)
-            {
-                CharByte = g_BiosLowAsciiPrintableTable[CharByte];
-            }
-            BiosPutChar(Context, CharByte);
-        }
-    }
-
-    BiosPutString(Context, "\x1B[0m");
-
-RestoreCursor:
-    Context->LastCrtCursorY = Bda->CrtCursorRow;
-    Context->LastCrtCursorX = Bda->CrtCursorColumn;
-
-    if (Bda->CrtCursorRow <= 24U && Bda->CrtCursorColumn <= 79U)
-    {
-        BiosAnsiSetCursorPosition(
-            Context,
-            Bda->CrtCursorRow,
-            Bda->CrtCursorColumn);
-        if (Bda->CursorVisible == 1U)
-        {
-            BiosAnsiShowCursor(Context);
-        }
-        else
-        {
-            BiosAnsiHideCursor(Context);
-        }
-    }
-    else
-    {
-        BiosAnsiHideCursor(Context);
-    }
-
-    Context->VramDirty = MO_FALSE;
-    Context->VmemInUpdate = MO_FALSE;
 }
 
 // ============================================================================
@@ -872,9 +972,24 @@ MO_EXTERN_C MO_VOID MOAPI BiosInitializeRom(
     Int41Table->ControlByte = 0xC0U;
     Int41Table->SectorsPerTrack = (MO_UINT8)SectorsPerTrack;
 
+    // 256-byte 0xCF (IRET) trap stub table at F000:F800..F000:F8FF
     for (Index = 0U; Index < BIOS_IRET_TRAP_COUNT; ++Index)
     {
         SystemRom[BIOS_IRET_TRAP_OFFSET + Index] = 0xCFU;
+    }
+
+    // Populate F000:FA6E (0x00..0x7F) and F000:F400 (0x80..0xFF) by sampling
+    // LaffStd at runtime without embedding any third-party bitmap font blob.
+    for (Index = 0U; Index < 128U; ++Index)
+    {
+        BiosSampleGlyphTo8x8(
+            Context,
+            (MO_UINT8)Index,
+            SystemRom + BIOS_CGA_FONT_OFFSET + (Index * 8U));
+        BiosSampleGlyphTo8x8(
+            Context,
+            (MO_UINT8)(0x80U + Index),
+            SystemRom + BIOS_INT1F_FONT_OFFSET + (Index * 8U));
     }
 
     BiosMemoryZero(ResetFooter, sizeof(*ResetFooter));
@@ -929,8 +1044,13 @@ MO_EXTERN_C MO_UINT8 MOAPI BiosPostBoot(
     Ivt[0x10U].Segment = BIOS_VBIOS_ROM_SEGMENT;
     Ivt[0x10U].Offset = BIOS_VBIOS_INT10_STUB_OFFSET;
     BiosUpdateFloppyParameterVector(Context);
+    Ivt[0x1FU].Segment = BIOS_SYSTEM_ROM_SEGMENT;
+    Ivt[0x1FU].Offset = BIOS_INT1F_FONT_OFFSET;
     Ivt[0x41U].Segment = BIOS_SYSTEM_ROM_SEGMENT;
     Ivt[0x41U].Offset = BIOS_INT41_OFFSET;
+    BiosMemoryZero(
+        Context->GraphicsTextCells,
+        sizeof(Context->GraphicsTextCells));
 
     BiosMemoryZero(Bda, sizeof(*Bda));
     Bda->EquipmentWord = BIOS_DEFAULT_EQUIPMENT_WORD;
@@ -953,14 +1073,12 @@ MO_EXTERN_C MO_UINT8 MOAPI BiosPostBoot(
     Bda->HardDiskCount = (Context->DiskCount >= 2U) ? 1U : 0U;
     Bda->KeyboardBufferStart = BIOS_KEYBOARD_BUFFER_START_OFFSET;
     Bda->KeyboardBufferEnd = BIOS_KEYBOARD_BUFFER_END_OFFSET;
-    Bda->VideoRows = BIOS_TEXT_ROWS;
+    Bda->VideoRows = BIOS_TEXT_ROWS - 1U;
     Bda->BootDrive = Context->BootDrive;
     Bda->CursorVisible = 1U;
     Bda->PitChannel0Divisor = 0xFFFFU;
 
-    BiosFillWords(TextVram, 0x0700U, BIOS_TEXT_CELL_COUNT);
-    BiosFillWords(Context->TextShadowBuffer, 0x0700U, BIOS_TEXT_CELL_COUNT);
-    BiosFillWords(Context->CursorCharBuffer, 0x0700U, BIOS_TEXT_CELL_COUNT);
+    BiosFillWords(TextVram, 0x0720U, BIOS_TEXT_CELL_COUNT);
 
     BiosWritePort8(Context, BIOS_PORT_PPI_SPEAKER, 0x00U);
     BiosWritePort8(Context, BIOS_PORT_KBD_DATA, 0x00U);
@@ -1095,257 +1213,123 @@ static MO_UINT8 BiosFlushPendingGuestHooks(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt07(
+static MO_UINT8 BiosHandleInt07(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
     PBIOS_DATA_AREA Bda = BiosGetBda(Context);
     MO_UINT8 KeyAl = Bda->PendingKeystrokeAscii;
     MO_UINT8 KeyAh = Bda->PendingKeystrokeModifiers;
+    MO_BOOL KeyReleased = ((KeyAh & 0x40U) != 0U) ? MO_TRUE : MO_FALSE;
+    MO_UINT16 MaskedKey = 0U;
+    MO_UINT8 Scancode = 0U;
 
     Bda->PendingKeystrokeModifiers = 0U;
-    Context->LastKeyFromWindow = 0U;
-
-    if ((KeyAh & 0x04U) != 0U)
-    {
-        MO_UINT16 MaskedKey =
-            (MO_UINT16)((((MO_UINT16)(KeyAh & 0x07U)) << 8) | KeyAl);
-        MO_UINT8 Scancode = 0U;
-
-        Bda->KeyboardFlags1 = 0U;
-        Bda->KeyboardFlags2 = 0U;
-        Context->LastKeyFromWindow = ((KeyAh & 0x40U) != 0U) ? 2U : 1U;
-
-        if (MaskedKey == 0x052FU || MaskedKey == 0x0530U)
-        {
-            MO_UINT8 UpBit = (MO_UINT8)(KeyAh & 0x40U);
-            BiosDeliverScancode(Context, (MO_UINT8)(0x36U + UpBit + UpBit));
-            return BiosFlushPendingGuestHooks(Context, Registers);
-        }
-        if (MaskedKey == 0x0533U || MaskedKey == 0x0534U)
-        {
-            MO_UINT8 UpBit = (MO_UINT8)(KeyAh & 0x40U);
-            BiosDeliverScancode(Context, (MO_UINT8)(0x38U + UpBit + UpBit));
-            return BiosFlushPendingGuestHooks(Context, Registers);
-        }
-        if (MaskedKey == 0x0531U || MaskedKey == 0x0532U)
-        {
-            MO_UINT8 UpBit = (MO_UINT8)(KeyAh & 0x40U);
-            BiosDeliverScancode(Context, (MO_UINT8)(0x1DU + UpBit + UpBit));
-            return BiosFlushPendingGuestHooks(Context, Registers);
-        }
-
-        if ((KeyAh & 0x08U) != 0U)
-        {
-            Bda->KeyboardFlags1 = (MO_UINT8)(Bda->KeyboardFlags1 + 8U);
-            Bda->KeyboardFlags2 = (MO_UINT8)(Bda->KeyboardFlags2 + 2U);
-        }
-        if ((KeyAh & 0x20U) != 0U)
-        {
-            Bda->KeyboardFlags1 = (MO_UINT8)(Bda->KeyboardFlags1 + 4U);
-        }
-        if ((KeyAh & 0x10U) != 0U)
-        {
-            Bda->KeyboardFlags1 = (MO_UINT8)(Bda->KeyboardFlags1 + 1U);
-        }
-
-        MaskedKey = (MO_UINT16)((((MO_UINT16)(KeyAh & 0x01U)) << 8) | KeyAl);
-        if (MaskedKey > 0x0125U)
-        {
-            return BIOS_ACTION_IRET;
-        }
-
-        if (MaskedKey >= 0x011AU)
-        {
-            MO_UINT16 FnCode = (MO_UINT16)(MaskedKey - 0x00DFU);
-            if (FnCode >= 0x0045U)
-            {
-                FnCode = (MO_UINT16)(FnCode + 0x0012U);
-            }
-            Scancode = (MO_UINT8)FnCode;
-            KeyAl = 0U;
-        }
-        else if (MaskedKey >= 0x0116U && MaskedKey <= 0x0119U)
-        {
-            Scancode = g_BiosPageNavScancodeTable[MaskedKey - 0x0116U];
-            KeyAl = 0U;
-        }
-        else if (MaskedKey >= 0x0111U)
-        {
-            if ((MaskedKey - 0x0111U) < 4U)
-            {
-                Scancode = g_BiosUnixCursorScancodeTable[MaskedKey - 0x0111U];
-            }
-            KeyAl = 0U;
-            Bda->PendingKeystrokeAscii = 0U;
-        }
-        else
-        {
-            if (KeyAl == 0x7FU)
-            {
-                KeyAl = 0x08U;
-            }
-            Scancode = g_BiosAsciiToScancodeTable[KeyAl & 0x7FU];
-        }
-
-        if (Context->LastKeyFromWindow == 2U)
-        {
-            Scancode = (MO_UINT8)(Scancode + 0x80U);
-        }
-        else
-        {
-            Bda->PendingKeystrokeAscii = KeyAl;
-        }
-
-        BiosDeliverScancode(Context, Scancode);
-        return BiosFlushPendingGuestHooks(Context, Registers);
-    }
-
-    if (KeyAl == 0U)
+    if ((KeyAh & 0x04U) == 0U)
     {
         return BIOS_ACTION_IRET;
     }
 
-    if (KeyAl == 0x7FU)
+    Bda->KeyboardFlags1 = 0U;
+    Bda->KeyboardFlags2 = 0U;
+
+    MaskedKey = (MO_UINT16)((((MO_UINT16)(KeyAh & 0x07U)) << 8) | KeyAl);
+    if (MaskedKey == 0x052FU || MaskedKey == 0x0530U)
     {
-        KeyAl = 0x08U;
-        Bda->PendingKeystrokeAscii = 0x08U;
+        MO_UINT8 UpBit = (MO_UINT8)(KeyAh & 0x40U);
+        BiosDeliverScancode(Context, (MO_UINT8)(0x36U + UpBit + UpBit));
+        return BiosFlushPendingGuestHooks(Context, Registers);
+    }
+    if (MaskedKey == 0x0533U || MaskedKey == 0x0534U)
+    {
+        MO_UINT8 UpBit = (MO_UINT8)(KeyAh & 0x40U);
+        BiosDeliverScancode(Context, (MO_UINT8)(0x38U + UpBit + UpBit));
+        return BiosFlushPendingGuestHooks(Context, Registers);
+    }
+    if (MaskedKey == 0x0531U || MaskedKey == 0x0532U)
+    {
+        MO_UINT8 UpBit = (MO_UINT8)(KeyAh & 0x40U);
+        BiosDeliverScancode(Context, (MO_UINT8)(0x1DU + UpBit + UpBit));
+        return BiosFlushPendingGuestHooks(Context, Registers);
     }
 
-    if (Bda->NextKeyFunctionFlag != 1U)
+    if ((KeyAh & 0x08U) != 0U)
     {
-        if (KeyAl == 0x01U)
-        {
-            Bda->KeyboardFlags1 = 8U;
-            Bda->KeyboardFlags2 = 2U;
-            BiosDeliverScancode(Context, 0x38U);
-            Bda->NextKeyAltFlag = 1U;
-            return BiosFlushPendingGuestHooks(Context, Registers);
-        }
-        if (KeyAl == 0x06U)
-        {
-            Bda->NextKeyFunctionFlag = 1U;
-            return BIOS_ACTION_IRET;
-        }
-
-        if (Bda->NoTranslateScancodeFlag == 1U)
-        {
-            Bda->NoTranslateScancodeFlag = 0U;
-            Bda->PendingKeystrokeAscii = 0U;
-            goto FinishConsoleKey;
-        }
-        Bda->NoTranslateScancodeFlag = 0U;
-
-        if (KeyAl == 0xE0U)
-        {
-            Bda->NoTranslateScancodeFlag = 1U;
-            return BIOS_ACTION_IRET;
-        }
-
-        if (KeyAl == 0x1BU)
-        {
-            if (Bda->EscapeSequenceState == 1U)
-            {
-                Bda->PendingKeystrokeAscii = 0x1BU;
-                BiosPressAndReleaseKey(Context, 0x01U);
-            }
-            Bda->EscapeSequenceState = 1U;
-            return BiosFlushPendingGuestHooks(Context, Registers);
-        }
-
-        if (Bda->EscapeSequenceState == 1U)
-        {
-            if (KeyAl == '[')
-            {
-                Bda->EscapeSequenceState = 2U;
-                return BIOS_ACTION_IRET;
-            }
-            Bda->PendingKeystrokeAscii = 0x1BU;
-            BiosPressAndReleaseKey(Context, 0x01U);
-            Bda->EscapeSequenceState = 0U;
-            Bda->PendingKeystrokeAscii = KeyAl;
-        }
-
-        if (Bda->EscapeSequenceState == 2U)
-        {
-            Bda->KeyboardFlags1 = 0U;
-            Bda->KeyboardFlags2 = 0U;
-            KeyAl = g_BiosUnixCursorScancodeTable[(MO_UINT8)(KeyAl - 'A') & 3U];
-            Bda->PendingKeystrokeAscii = 0U;
-            goto FinishConsoleKey;
-        }
-
-        {
-            MO_UINT8 ShiftFlag = g_BiosAsciiToShiftTable[KeyAl & 0x7FU];
-            MO_UINT8 AltBits = (MO_UINT8)(Bda->NextKeyAltFlag << 3);
-            MO_UINT8 Flags1 = (MO_UINT8)(ShiftFlag + AltBits);
-            MO_UINT8 OrigAscii = Bda->PendingKeystrokeAscii;
-
-            if (OrigAscii != 0U &&
-                OrigAscii <= 0x1AU &&
-                OrigAscii != 0x0DU &&
-                OrigAscii != 0x0AU &&
-                OrigAscii != 0x08U &&
-                OrigAscii != 0x09U)
-            {
-                Flags1 = (MO_UINT8)(Flags1 + 4U);
-                BiosDeliverScancode(Context, 0x1DU);
-            }
-
-            Bda->KeyboardFlags1 = Flags1;
-            Bda->KeyboardFlags2 = (MO_UINT8)(AltBits >> 2);
-
-            if ((ShiftFlag & 0x01U) != 0U)
-            {
-                BiosDeliverScancode(Context, 0x36U);
-            }
-        }
+        Bda->KeyboardFlags1 = (MO_UINT8)(Bda->KeyboardFlags1 + 8U);
+        Bda->KeyboardFlags2 = (MO_UINT8)(Bda->KeyboardFlags2 + 2U);
+    }
+    if ((KeyAh & 0x20U) != 0U)
+    {
+        Bda->KeyboardFlags1 = (MO_UINT8)(Bda->KeyboardFlags1 + 4U);
+    }
+    if ((KeyAh & 0x10U) != 0U)
+    {
+        Bda->KeyboardFlags1 = (MO_UINT8)(Bda->KeyboardFlags1 + 1U);
     }
 
-    KeyAl = g_BiosAsciiToScancodeTable[Bda->PendingKeystrokeAscii & 0x7FU];
-    if (Bda->NextKeyFunctionFlag == 1U &&
-        Bda->PendingKeystrokeAscii != 1U &&
-        Bda->PendingKeystrokeAscii != 6U)
+    MaskedKey = (MO_UINT16)((((MO_UINT16)(KeyAh & 0x01U)) << 8) | KeyAl);
+    if (MaskedKey > 0x0125U)
     {
-        Bda->PendingKeystrokeAscii = 0U;
-        KeyAl = (MO_UINT8)(KeyAl + 0x39U);
+        return BIOS_ACTION_IRET;
     }
 
-FinishConsoleKey:
-    Bda->EscapeSequenceState = 0U;
-    Bda->EscapeFlagLast = 0U;
-    if (Bda->NextKeyAltFlag == 1U)
+    if (MaskedKey >= 0x011AU)
     {
-        Bda->PendingKeystrokeAscii = 0U;
+        MO_UINT16 FnCode = (MO_UINT16)(MaskedKey - 0x00DFU);
+        if (FnCode >= 0x0045U)
+        {
+            FnCode = (MO_UINT16)(FnCode + 0x0012U);
+        }
+        Scancode = (MO_UINT8)FnCode;
+        KeyAl = 0U;
+    }
+    else if (MaskedKey >= 0x0116U && MaskedKey <= 0x0119U)
+    {
+        Scancode = g_BiosPageNavScancodeTable[MaskedKey - 0x0116U];
+        KeyAl = 0U;
+    }
+    else if (MaskedKey == 0x0115U)
+    {
+        Scancode = 0x52U; // Insert
+        KeyAl = 0U;
+    }
+    else if (MaskedKey >= 0x0111U)
+    {
+        Scancode = g_BiosCursorKeyScancodeTable[MaskedKey - 0x0111U];
+        KeyAl = 0U;
+    }
+    else if (MaskedKey == 0x010FU)
+    {
+        Scancode = 0x1CU; // Numpad Enter
+        KeyAl = 0x0DU;
+    }
+    else if (MaskedKey < 0x0100U)
+    {
+        Scancode = g_BiosAsciiToScancodeTable[KeyAl & 0x7FU];
+        if (KeyAl == 0x7FU || (KeyAh & 0x08U) != 0U)
+        {
+            KeyAl = 0U;
+        }
+    }
+    else
+    {
+        return BIOS_ACTION_IRET;
     }
 
-    BiosPressAndReleaseKey(Context, KeyAl);
-
-    if (KeyAl != 0xE0U)
+    if (KeyReleased)
     {
-        if ((Bda->KeyboardFlags1 & 0x01U) != 0U)
-        {
-            BiosDeliverScancode(Context, 0xB6U);
-        }
-        if ((Bda->KeyboardFlags1 & 0x04U) != 0U)
-        {
-            BiosDeliverScancode(Context, 0x9DU);
-        }
-        {
-            MO_UINT8 WasAlt = Bda->NextKeyAltFlag;
-            Bda->NextKeyAltFlag = 0U;
-            Bda->NextKeyFunctionFlag = 0U;
-            if (WasAlt == 1U)
-            {
-                BiosDeliverScancode(Context, 0xB8U);
-            }
-        }
+        Scancode = (MO_UINT8)(Scancode + 0x80U);
+    }
+    else
+    {
+        Bda->PendingKeystrokeAscii = KeyAl;
     }
 
+    BiosDeliverScancode(Context, Scancode);
     return BiosFlushPendingGuestHooks(Context, Registers);
 }
 
-MO_UINT8 BiosHandleInt09(
+static MO_UINT8 BiosHandleInt09(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -1356,7 +1340,7 @@ MO_UINT8 BiosHandleInt09(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt08(
+static MO_UINT8 BiosHandleInt08(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -1368,7 +1352,7 @@ MO_UINT8 BiosHandleInt08(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt1C(
+static MO_UINT8 BiosHandleInt1C(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -1377,7 +1361,7 @@ MO_UINT8 BiosHandleInt1C(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt0A(
+static MO_UINT8 BiosHandleInt0A(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -1387,8 +1371,6 @@ MO_UINT8 BiosHandleInt0A(
     MO_UINT32 Divisor = 0U;
     MO_UINT32 Ticks = 0U;
     MO_UINT8 HgcStatus = 0U;
-
-    BiosUpdateTextVideoDriver(Context);
 
     if (Context->Callbacks.QueryRtcTime != MO_NULL)
     {
@@ -1422,32 +1404,6 @@ MO_UINT8 BiosHandleInt0A(
             Context->PendingTimerHooks = (MO_UINT16)(
                 Context->PendingTimerHooks + (MO_UINT16)Ticks);
         }
-
-        if (Context->LastKeyFromWindow == 0U)
-        {
-            if (Bda->KeyNowDownScancode != 0U)
-            {
-                MO_UINT8 ReleaseCode =
-                    (MO_UINT8)(Bda->KeyNowDownScancode + 0x80U);
-                Bda->KeyNowDownScancode = 0U;
-                BiosDeliverScancode(Context, ReleaseCode);
-            }
-
-            if (Bda->EscapeSequenceState == 1U)
-            {
-                if (Bda->EscapeFlagLast == 1U)
-                {
-                    Bda->EscapeSequenceState = 0U;
-                    Bda->EscapeFlagLast = 0U;
-                    Bda->PendingKeystrokeAscii = 0x1BU;
-                    BiosPressAndReleaseKey(Context, 0x01U);
-                }
-                else
-                {
-                    ++Bda->EscapeFlagLast;
-                }
-            }
-        }
     }
 
     HgcStatus = BiosReadPort8(Context, BIOS_PORT_HGC_STATUS);
@@ -1459,36 +1415,28 @@ MO_UINT8 BiosHandleInt0A(
     return BiosFlushPendingGuestHooks(Context, Registers);
 }
 
-static MO_VOID BiosSetCursorPositionAndSyncAnsi(
-    _Mo_In_ PBIOS_CONTEXT Context,
-    _Mo_In_ MO_UINT8 Row,
-    _Mo_In_ MO_UINT8 Column)
+static MO_VOID BiosWriteTeletypeChar(
+    _Mo_InOut_ PBIOS_CONTEXT Context,
+    _Mo_In_ MO_UINT8 Character,
+    _Mo_In_ MO_UINT8 ForegroundColor)
 {
     PBIOS_DATA_AREA Bda = BiosGetBda(Context);
+    PMO_UINT16 TextVram = BiosGetTextVram(Context);
+    MO_UINT32 PageWordBase = Bda->VideoMemoryWordOffset & 0x3FFFU;
+    MO_BOOL IsGraphics = BiosIsCgaGraphicsMode(Bda->VideoMode);
+    MO_UINT8 MaxCols = (IsGraphics && Bda->VideoMode != 6U)
+        ? BIOS_CGA_MEDRES_COLUMNS
+        : BIOS_TEXT_COLUMNS;
 
-    Bda->CursorRow = Row;
-    Bda->CrtCursorRow = Row;
-    Bda->CursorColumn = Column;
-    Bda->CrtCursorColumn = Column;
-
-    if (Row > 24U || Column > 79U)
+    if (!IsGraphics)
     {
-        BiosAnsiHideCursor(Context);
+        BiosPutConsoleDebugChar(Context, Character);
+    }
+
+    if (Character == 0x07U)
+    {
         return;
     }
-
-    BiosAnsiSetCursorPosition(Context, Row, Column);
-    if (Bda->CursorVisible == 1U)
-    {
-        BiosAnsiShowCursor(Context);
-    }
-}
-
-static MO_VOID BiosAdvanceCursorAfterWrite(
-    _Mo_In_ PBIOS_CONTEXT Context,
-    _Mo_In_ MO_UINT8 Character)
-{
-    PBIOS_DATA_AREA Bda = BiosGetBda(Context);
 
     if (Character == 0x08U)
     {
@@ -1496,11 +1444,6 @@ static MO_VOID BiosAdvanceCursorAfterWrite(
         {
             --Bda->CursorColumn;
             --Bda->CrtCursorColumn;
-        }
-        else
-        {
-            Bda->CursorColumn = 0U;
-            Bda->CrtCursorColumn = 0U;
         }
         return;
     }
@@ -1514,57 +1457,120 @@ static MO_VOID BiosAdvanceCursorAfterWrite(
 
     if (Character != 0x0AU)
     {
+        if (IsGraphics)
+        {
+            MO_UINT8 Color = (ForegroundColor != 0U)
+                ? ForegroundColor
+                : ((Bda->VideoMode == 6U) ? 0x01U : 0x03U);
+            BiosDrawCgaGraphicsChar(
+                Context,
+                Bda->VideoMode,
+                Bda->CursorRow,
+                Bda->CursorColumn,
+                Character,
+                Color,
+                MO_TRUE);
+        }
+        else if (Bda->CursorRow < BIOS_TEXT_ROWS &&
+            Bda->CursorColumn < BIOS_TEXT_COLUMNS)
+        {
+            MO_UINT32 CellOffset = PageWordBase +
+                (MO_UINT32)Bda->CursorRow * BIOS_TEXT_COLUMNS +
+                Bda->CursorColumn;
+            if (CellOffset < 0x8000U)
+            {
+                MO_UINT16 ExistingAttr =
+                    (MO_UINT16)(TextVram[CellOffset] & 0xFF00U);
+                if (ExistingAttr == 0U)
+                {
+                    ExistingAttr = 0x0700U;
+                }
+                TextVram[CellOffset] = (MO_UINT16)(ExistingAttr | Character);
+            }
+        }
+
         ++Bda->CursorColumn;
         ++Bda->CrtCursorColumn;
-        if (Bda->CursorColumn < BIOS_TEXT_COLUMNS)
+        if (Bda->CursorColumn < MaxCols)
         {
             return;
         }
+
+        Bda->CursorColumn = 0U;
+        Bda->CrtCursorColumn = 0U;
     }
 
-    Bda->CursorColumn = 0U;
-    Bda->CrtCursorColumn = 0U;
     ++Bda->CursorRow;
     ++Bda->CrtCursorRow;
-
     if (Bda->CursorRow >= BIOS_TEXT_ROWS)
     {
-        Bda->CursorRow = 24U;
-        Bda->CrtCursorRow = 24U;
-        BiosScrollWindowVram(
-            Context,
-            MO_FALSE,
-            1U,
-            0x07U,
-            0U,
-            0U,
-            24U,
-            79U);
+        Bda->CursorRow = BIOS_TEXT_ROWS - 1U;
+        Bda->CrtCursorRow = BIOS_TEXT_ROWS - 1U;
+        if (IsGraphics)
+        {
+            BiosScrollCgaGraphicsWindow(
+                Context,
+                Bda->VideoMode,
+                MO_FALSE,
+                1U,
+                0x00U,
+                0U,
+                0U,
+                BIOS_TEXT_ROWS - 1U,
+                (MO_UINT8)(MaxCols - 1U));
+        }
+        else
+        {
+            BiosScrollWindowVram(
+                Context,
+                MO_FALSE,
+                1U,
+                0x07U,
+                0U,
+                0U,
+                BIOS_TEXT_ROWS - 1U,
+                BIOS_TEXT_COLUMNS - 1U);
+        }
     }
 }
 
-MO_UINT8 BiosHandleInt10(
+static MO_UINT8 BiosHandleInt10(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
     PBIOS_DATA_AREA Bda = BiosGetBda(Context);
+    PMO_UINT16 TextVram = BiosGetTextVram(Context);
+    MO_UINT32 PageWordBase = Bda->VideoMemoryWordOffset & 0x3FFFU;
+    MO_BOOL IsGraphics = BiosIsCgaGraphicsMode(Bda->VideoMode);
 
     switch (Registers->Ah)
     {
     case 0x00U: // Set video mode
     {
         MO_UINT8 Mode = Registers->Al;
+        Bda->VideoMemoryWordOffset = 0U;
+        Bda->VideoRows = BIOS_TEXT_ROWS - 1U;
+        BiosMemoryZero(
+            Context->GraphicsTextCells,
+            sizeof(Context->GraphicsTextCells));
         if (Mode == 4U || Mode == 5U || Mode == 6U)
         {
             Bda->VideoMode = Mode;
+            Bda->VideoColumns = (Mode == 6U)
+                ? BIOS_TEXT_COLUMNS
+                : BIOS_CGA_MEDRES_COLUMNS;
             Bda->CgaGraphicsModeFlag = 1U;
+            Bda->CursorColumn = 0U;
+            Bda->CrtCursorColumn = 0U;
+            Bda->CursorRow = 0U;
+            Bda->CrtCursorRow = 0U;
+            BiosFillWords(TextVram, 0x0000U, 0x4000U);
             BiosWritePort8(Context, BIOS_PORT_HGC_CRTC_INDEX, 0x01U);
             BiosWritePort8(Context, BIOS_PORT_HGC_CRTC_DATA, 0x28U);
             BiosWritePort8(Context, BIOS_PORT_HGC_CRTC_INDEX, 0x06U);
             BiosWritePort8(Context, BIOS_PORT_HGC_CRTC_DATA, 0x64U);
             BiosWritePort8(Context, BIOS_PORT_HGC_MODE, 0x8AU);
-            BiosClearScreen(Context, 0x07U);
-            Registers->Ax = 0x0030U;
+            Registers->Ax = (Mode == 6U) ? 0x003FU : 0x0030U;
         }
         else
         {
@@ -1574,6 +1580,7 @@ MO_UINT8 BiosHandleInt10(
             BiosWritePort8(Context, BIOS_PORT_HGC_CRTC_INDEX, 0x06U);
             BiosWritePort8(Context, BIOS_PORT_HGC_CRTC_DATA, 0x57U);
             Bda->CgaGraphicsModeFlag = 0U;
+            Bda->VideoColumns = BIOS_TEXT_COLUMNS;
             if (Mode == 2U || Mode == 7U)
             {
                 Mode = 3U;
@@ -1587,156 +1594,169 @@ MO_UINT8 BiosHandleInt10(
     }
 
     case 0x01U: // Set cursor shape
-        if ((Registers->Ch & 0x60U) == 0x20U)
-        {
-            Bda->CursorVisible = 0U;
-            BiosAnsiHideCursor(Context);
-        }
-        else
-        {
-            Bda->CursorVisible = 1U;
-            BiosAnsiShowCursor(Context);
-        }
+        Bda->CursorStartScanLine = (MO_UINT8)(Registers->Ch & 0x1FU);
+        Bda->CursorEndScanLine = (MO_UINT8)(Registers->Cl & 0x1FU);
+        Bda->CursorVisible = (MO_UINT8)(
+            ((Registers->Ch & 0x60U) == 0x20U) ? 0U : 1U);
         break;
 
     case 0x02U: // Set cursor position
-        BiosSetCursorPositionAndSyncAnsi(
-            Context,
-            Registers->Dh,
-            Registers->Dl);
+        Bda->CursorRow = Registers->Dh;
+        Bda->CrtCursorRow = Registers->Dh;
+        Bda->CursorColumn = Registers->Dl;
+        Bda->CrtCursorColumn = Registers->Dl;
         break;
 
     case 0x03U: // Get cursor position and shape
-        Registers->Cx = 0x0607U;
+        Registers->Ch = Bda->CursorStartScanLine;
+        Registers->Cl = Bda->CursorEndScanLine;
         Registers->Dl = Bda->CursorColumn;
         Registers->Dh = Bda->CursorRow;
         break;
 
     case 0x06U: // Scroll window up
     case 0x07U: // Scroll window down
-    {
-        MO_BOOL ScrollDown = (Registers->Ah == 0x07U) ? MO_TRUE : MO_FALSE;
-        MO_UINT8 Lines = Registers->Al;
-        MO_BOOL FullClear = MO_FALSE;
-
-        BiosEmitAnsiBackgroundFromAttribute(Context, Registers->Bh);
-
-        if (Lines == 0U && Registers->Cx == 0U && Registers->Dh >= 0x18U)
+        if (IsGraphics)
         {
-            FullClear = ScrollDown
-                ? ((Registers->Dl == 0x4FU) ? MO_TRUE : MO_FALSE)
-                : ((Registers->Dl >= 0x4FU) ? MO_TRUE : MO_FALSE);
+            BiosScrollCgaGraphicsWindow(
+                Context,
+                Bda->VideoMode,
+                (Registers->Ah == 0x07U) ? MO_TRUE : MO_FALSE,
+                Registers->Al,
+                Registers->Bh,
+                Registers->Ch,
+                Registers->Cl,
+                Registers->Dh,
+                Registers->Dl);
         }
-        if (FullClear)
+        else
         {
-            BiosClearScreen(Context, Registers->Bh);
+            BiosScrollWindowVram(
+                Context,
+                (Registers->Ah == 0x07U) ? MO_TRUE : MO_FALSE,
+                Registers->Al,
+                Registers->Bh,
+                Registers->Ch,
+                Registers->Cl,
+                Registers->Dh,
+                Registers->Dl);
+        }
+        break;
+
+    case 0x08U: // Read character and attribute at cursor
+        if (IsGraphics)
+        {
+            Registers->Ax = 0x0000U;
+            if (Bda->CursorRow < BIOS_TEXT_ROWS &&
+                Bda->CursorColumn < Bda->VideoColumns)
+            {
+                PBIOS_GRAPHICS_TEXT_CELL Cell = &Context->GraphicsTextCells[
+                    (MO_UINT32)Bda->CursorRow * BIOS_TEXT_COLUMNS +
+                    Bda->CursorColumn];
+                if (Cell->Valid != 0U &&
+                    Cell->VramChecksum == BiosComputeCgaCellSignature(
+                        Context->MemoryBase + BIOS_TEXT_VRAM_PHYSICAL_BASE,
+                        Bda->VideoMode,
+                        Bda->CursorRow,
+                        Bda->CursorColumn))
+                {
+                    Registers->Al = Cell->Character;
+                    Registers->Ah = Cell->Attribute;
+                }
+            }
+        }
+        else if (Bda->CursorRow < BIOS_TEXT_ROWS &&
+            Bda->CursorColumn < BIOS_TEXT_COLUMNS)
+        {
+            MO_UINT32 CellOffset = PageWordBase +
+                (MO_UINT32)Bda->CursorRow * BIOS_TEXT_COLUMNS +
+                Bda->CursorColumn;
+            MO_UINT16 Cell = (CellOffset < 0x8000U)
+                ? TextVram[CellOffset]
+                : 0x0720U;
+            Registers->Al = (MO_UINT8)(Cell & 0xFFU);
+            Registers->Ah = (MO_UINT8)((Cell >> 8) & 0xFFU);
+        }
+        else
+        {
+            Registers->Ax = 0x0720U;
+        }
+        break;
+
+    case 0x09U: // Write character and attribute at cursor
+    case 0x0AU: // Write character only at cursor
+    {
+        MO_BOOL WriteAttr = (Registers->Ah == 0x09U) ? MO_TRUE : MO_FALSE;
+        MO_UINT32 RepeatIndex = 0U;
+
+        if (IsGraphics)
+        {
+            MO_UINT8 MaxCols = (Bda->VideoMode == 6U)
+                ? BIOS_TEXT_COLUMNS
+                : BIOS_CGA_MEDRES_COLUMNS;
+            MO_UINT8 Row = Bda->CursorRow;
+            MO_UINT8 Col = Bda->CursorColumn;
+
+            for (RepeatIndex = 0U; RepeatIndex < Registers->Cx; ++RepeatIndex)
+            {
+                if (Row >= BIOS_TEXT_ROWS)
+                {
+                    break;
+                }
+                BiosDrawCgaGraphicsChar(
+                    Context,
+                    Bda->VideoMode,
+                    Row,
+                    Col,
+                    Registers->Al,
+                    Registers->Bl,
+                    MO_TRUE);
+                ++Col;
+                if (Col >= MaxCols)
+                {
+                    Col = 0U;
+                    ++Row;
+                }
+            }
             break;
         }
 
         {
-            MO_UINT8 AnsiLines = (Lines == 0U) ? 25U : Lines;
-            BiosPutString(Context, "\x1B[");
-            if (!(Registers->Ch == 0U && Registers->Dh == 24U))
-            {
-                BiosPutDecimalByte(Context, (MO_UINT8)(Registers->Ch + 1U));
-                BiosPutChar(Context, ';');
-                BiosPutDecimalByte(Context, (MO_UINT8)(Registers->Dh + 1U));
-            }
-            BiosPutChar(Context, 'r');
+            MO_UINT32 StartCell = (MO_UINT32)Bda->CursorRow *
+                BIOS_TEXT_COLUMNS + Bda->CursorColumn;
 
-            BiosPutString(Context, "\x1B[");
-            if (AnsiLines == 1U)
+            for (RepeatIndex = 0U; RepeatIndex < Registers->Cx; ++RepeatIndex)
             {
-                BiosPutChar(Context, ScrollDown ? 'D' : 'M');
-            }
-            else
-            {
-                BiosPutDecimalByte(Context, AnsiLines);
-                BiosPutChar(Context, ScrollDown ? 'T' : 'S');
+                MO_UINT32 CellOffset = PageWordBase + StartCell + RepeatIndex;
+                if ((StartCell + RepeatIndex) >= BIOS_TEXT_CELL_COUNT ||
+                    CellOffset >= 0x8000U)
+                {
+                    break;
+                }
+                if (WriteAttr)
+                {
+                    TextVram[CellOffset] = (MO_UINT16)(
+                        (((MO_UINT16)Registers->Bl) << 8) | Registers->Al);
+                }
+                else
+                {
+                    TextVram[CellOffset] = (MO_UINT16)(
+                        (TextVram[CellOffset] & 0xFF00U) | Registers->Al);
+                }
+                BiosPutConsoleDebugChar(Context, Registers->Al);
             }
         }
-
-        BiosSetCursorPositionAndSyncAnsi(
-            Context,
-            Bda->CursorRow,
-            Bda->CursorColumn);
-        BiosScrollWindowVram(
-            Context,
-            ScrollDown,
-            Lines,
-            Registers->Bh,
-            Registers->Ch,
-            Registers->Cl,
-            Registers->Dh,
-            Registers->Dl);
-        break;
-    }
-
-    case 0x08U: // Read character and attribute at cursor
-    {
-        MO_UINT32 CellIndex =
-            (MO_UINT32)Bda->CursorRow * BIOS_TEXT_COLUMNS + Bda->CursorColumn;
-        Registers->Ah = 0x07U;
-        Registers->Al = (CellIndex < BIOS_TEXT_CELL_COUNT)
-            ? (MO_UINT8)(Context->CursorCharBuffer[CellIndex] & 0xFFU)
-            : 0x00U;
-        break;
-    }
-
-    case 0x09U: // Write character and attribute at cursor
-    {
-        MO_UINT32 CellIndex =
-            (MO_UINT32)Bda->CursorRow * BIOS_TEXT_COLUMNS + Bda->CursorColumn;
-        MO_UINT8 Attribute = Registers->Bl;
-        MO_UINT8 Bright = (MO_UINT8)((Attribute >> 3) & 0x01U);
-        MO_UINT8 FgAnsi = g_BiosCgaToAnsiColorTable[Attribute & 0x07U];
-        MO_UINT8 BgAnsi = (MO_UINT8)(
-            g_BiosCgaToAnsiColorTable[(Attribute >> 4) & 0x07U] + 10U);
-        MO_UINT16 RepeatCount = Registers->Cx;
-
-        if (CellIndex < BIOS_TEXT_CELL_COUNT)
-        {
-            Context->CursorCharBuffer[CellIndex] =
-                (MO_UINT16)((((MO_UINT16)Attribute) << 8) | Registers->Al);
-        }
-
-        BiosPutString(Context, "\x1B[");
-        BiosPutDecimalByte(Context, Bright);
-        BiosPutChar(Context, ';');
-        BiosPutDecimalByte(Context, FgAnsi);
-        BiosPutChar(Context, ';');
-        BiosPutDecimalByte(Context, BgAnsi);
-        BiosPutChar(Context, 'm');
-
-        do
-        {
-            BiosPutChar(Context, Registers->Al);
-            --RepeatCount;
-        } while (RepeatCount != 0U);
-
-        BiosPutString(Context, "\x1B[0m");
-        BiosAdvanceCursorAfterWrite(Context, Registers->Al);
         break;
     }
 
     case 0x0EU: // Teletype output
-    {
-        MO_UINT32 CellIndex =
-            (MO_UINT32)Bda->CursorRow * BIOS_TEXT_COLUMNS + Bda->CursorColumn;
-        if (CellIndex < BIOS_TEXT_CELL_COUNT)
-        {
-            Context->CursorCharBuffer[CellIndex] =
-                (MO_UINT16)(0x0700U | Registers->Al);
-        }
-        BiosPutChar(Context, Registers->Al);
-        BiosAdvanceCursorAfterWrite(Context, Registers->Al);
+        BiosWriteTeletypeChar(Context, Registers->Al, Registers->Bl);
         break;
-    }
 
     case 0x0FU: // Get current video mode
-        Registers->Ah = BIOS_TEXT_COLUMNS;
+        Registers->Ah = (MO_UINT8)Bda->VideoColumns;
         Registers->Al = Bda->VideoMode;
-        Registers->Bh = 0U;
+        Registers->Bh = Bda->ActiveDisplayPage;
         break;
 
     default:
@@ -1827,7 +1847,7 @@ MO_EXTERN_C MO_UINT16 MOAPI BiosVbiosPortReadWord(
     return Value;
 }
 
-MO_UINT8 BiosHandleInt11(
+static MO_UINT8 BiosHandleInt11(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -1835,7 +1855,7 @@ MO_UINT8 BiosHandleInt11(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt12(
+static MO_UINT8 BiosHandleInt12(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -1843,7 +1863,7 @@ MO_UINT8 BiosHandleInt12(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt13(
+static MO_UINT8 BiosHandleInt13(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -2108,7 +2128,7 @@ MO_UINT8 BiosHandleInt13(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt14(
+static MO_UINT8 BiosHandleInt14(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -2121,7 +2141,7 @@ MO_UINT8 BiosHandleInt14(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt15(
+static MO_UINT8 BiosHandleInt15(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -2131,7 +2151,7 @@ MO_UINT8 BiosHandleInt15(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt16(
+static MO_UINT8 BiosHandleInt16(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -2191,7 +2211,7 @@ MO_UINT8 BiosHandleInt16(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt17(
+static MO_UINT8 BiosHandleInt17(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
@@ -2204,14 +2224,14 @@ MO_UINT8 BiosHandleInt17(
     return BIOS_ACTION_IRET;
 }
 
-MO_UINT8 BiosHandleInt19(
+static MO_UINT8 BiosHandleInt19(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {
     return BiosPostBoot(Context, Registers);
 }
 
-MO_UINT8 BiosHandleInt1A(
+static MO_UINT8 BiosHandleInt1A(
     _Mo_InOut_ PBIOS_CONTEXT Context,
     _Mo_InOut_ PBIOS_REGISTERS Registers)
 {

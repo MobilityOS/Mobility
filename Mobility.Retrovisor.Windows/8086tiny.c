@@ -17,6 +17,8 @@
 
 #include <Mile.Mobility.Portable.Types.h>
 #include <Mobility.Graphics.Core.h>
+#include <Mobility.BitmapFont.LaffStd.h>
+#include <Mobility.Unicode.Core.h>
 
 #include "Bios.h"
 
@@ -34,6 +36,8 @@ MO_EXTERN_C MO_VOID MOAPI MoRvDisplayPresent(MO_VOID);
 MO_EXTERN_C MO_BOOL MOAPI MoRvDisplayReadKey(
     _Mo_Out_ PMO_UINT16 KeyEvent);
 
+MO_EXTERN_C MO_BOOL MOAPI MoRvDisplayIsClosed(MO_VOID);
+
 MO_EXTERN_C MO_VOID MOAPI MoRvDisplayDestroy(MO_VOID);
 
 #include <stdint.h>
@@ -43,7 +47,6 @@ MO_EXTERN_C MO_VOID MOAPI MoRvDisplayDestroy(MO_VOID);
 
 #ifdef _WIN32
 #include <Windows.h>
-#include <conio.h>
 #include <fcntl.h>
 #include <io.h>
 #define HOST_OPEN_RDWR (_O_BINARY | _O_RDWR)
@@ -60,8 +63,6 @@ static void host_sleep_one_ms(void)
 #define _write write
 #define _lseek lseek
 #define _close close
-#define _kbhit() (0)
-#define _getch() (0)
 #define HOST_OPEN_RDWR O_RDWR
 #define HOST_OPEN_RDONLY O_RDONLY
 static void host_sleep_one_ms(void)
@@ -344,8 +345,6 @@ uint32_t inst_counter;
 uint32_t set_flags_type;
 uint32_t GRAPHICS_X;
 uint32_t GRAPHICS_Y;
-uint32_t pixel_colors[16];
-uint32_t rgb332_colors[256];
 
 int32_t op_result;
 int disk[2] = { -1, -1 };
@@ -353,16 +352,6 @@ int32_t scratch_int;
 
 MO_GRAPHICS_FRAMEBUFFER display_frame_buffer;
 BIOS_CONTEXT g_BiosContext;
-
-uint16_t vid_addr_lookup[VIDEO_RAM_SIZE];
-
-uint16_t cga_colors[4] =
-{
-    0,      /* Black */
-    0x1F1F, /* Cyan */
-    0xE3E3, /* Magenta */
-    0xFFFF  /* White */
-};
 
 static uint16_t rom_sink16;
 static uint8_t rom_sink8;
@@ -594,12 +583,600 @@ static void init_instruction_tables(void)
     memcpy(bios_table_lookup[19], g_FlagsMult, sizeof(g_FlagsMult));
 }
 
+static const MO_UINT32 g_CgaTextPalette[16] =
+{
+    0xFF000000U, 0xFF0000AAU, 0xFF00AA00U, 0xFF00AAAAU,
+    0xFFAA0000U, 0xFFAA00AAU, 0xFFAA5500U, 0xFFAAAAAAU,
+    0xFF555555U, 0xFF5555FFU, 0xFF55FF55U, 0xFF55FFFFU,
+    0xFFFF5555U, 0xFFFF55FFU, 0xFFFFFF55U, 0xFFFFFFFFU
+};
+
+// CP437 to LaffStd UCS-2 mapping with EDK II-style glyph approximations for
+// characters outside the UEFI Simple Text Output narrow glyph repertoire.
+static const MO_WIDE_CHAR g_Cp437ToUnicode[256] =
+{
+    // 0x00..0x1F: CP437 control-range graphic symbols
+    MO_UNICODE_SPACE,                            // 0x00
+    L'¤',                                        // 0x01: White smiling face
+    '@',                                         // 0x02: Black smiling face
+    '*',                                         // 0x03: Black heart suit
+    L'¤',                                        // 0x04: Black diamond suit
+    '+',                                         // 0x05: Black club suit
+    MO_UNICODE_BLACK_UP_POINTING_TRIANGLE,       // 0x06: Black spade suit
+    L'·',                                        // 0x07: Bullet
+    MO_UNICODE_FULL_BLOCK,                       // 0x08: Inverse bullet
+    L'°',                                        // 0x09: White circle
+    L'¤',                                        // 0x0A: Inverse white circle
+    L'º',                                        // 0x0B: Male sign
+    L'ª',                                        // 0x0C: Female sign
+    L'¶',                                        // 0x0D: Eighth note
+    L'§',                                        // 0x0E: Beamed eighth notes
+    L'¤',                                        // 0x0F: White sun with rays
+    MO_UNICODE_BLACK_RIGHT_POINTING_POINTER,     // 0x10
+    MO_UNICODE_BLACK_LEFT_POINTING_POINTER,      // 0x11
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_VERTICAL,      // 0x12: Up-down arrow
+    '!',                                         // 0x13: Double exclamation
+    L'¶',                                        // 0x14: Pilcrow sign
+    L'§',                                        // 0x15: Section sign
+    MO_UNICODE_LOWER_ONE_EIGHTH_BLOCK,           // 0x16: Black rectangle
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_UP_HORIZONTAL, // 0x17: Up-down arrow base
+    MO_UNICODE_UPWARDS_ARROW,                    // 0x18
+    MO_UNICODE_DOWNWARDS_ARROW,                  // 0x19
+    MO_UNICODE_RIGHTWARDS_ARROW,                 // 0x1A
+    MO_UNICODE_LEFTWARDS_ARROW,                  // 0x1B
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_UP_RIGHT,      // 0x1C: Right angle
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_HORIZONTAL,    // 0x1D: Left-right arrow
+    MO_UNICODE_BLACK_UP_POINTING_TRIANGLE,       // 0x1E
+    MO_UNICODE_BLACK_DOWN_POINTING_TRIANGLE,     // 0x1F
+
+    // 0x20..0x7F: Basic Latin (ASCII) and 0x7F House symbol
+    MO_UNICODE_SPACE, '!', '"', '#', '$', '%', '&', '\'',
+    '(', ')', '*', '+', ',', '-', '.', '/',
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', ':', ';', '<', '=', '>', '?',
+    '@', 'A', 'B', 'C', 'D', 'E', 'F', 'G',
+    'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O',
+    'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W',
+    'X', 'Y', 'Z', '[', '\\', ']', '^', '_',
+    '`', 'a', 'b', 'c', 'd', 'e', 'f', 'g',
+    'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
+    'p', 'q', 'r', 's', 't', 'u', 'v', 'w',
+    'x', 'y', 'z', '{', '|', '}', '~',
+    MO_UNICODE_BLACK_UP_POINTING_TRIANGLE,       // 0x7F: House
+
+    // 0x80..0xAF: Extended Latin and currency/punctuation symbols
+    L'Ç', L'ü', L'é', L'â', L'ä', L'à', L'å', L'ç',
+    L'ê', L'ë', L'è', L'ï', L'î', L'ì', L'Ä', L'Å',
+    L'É', L'æ', L'Æ', L'ô', L'ö', L'ò', L'û', L'ù',
+    L'ÿ', L'Ö', L'Ü', L'¢', L'£', L'¥', 'P',  'f',
+    L'á', L'í', L'ó', L'ú', L'ñ', L'Ñ', L'ª', L'º',
+    L'¿',
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_DOWN_RIGHT,    // 0xA9: Reversed not sign
+    L'¬', L'½', L'¼', L'¡', L'«', L'»',
+
+    // 0xB0..0xDF: Shades, box-drawing, and block elements
+    MO_UNICODE_LIGHT_SHADE,                                    // 0xB0
+    MO_UNICODE_LIGHT_SHADE,                                    // 0xB1
+    MO_UNICODE_FULL_BLOCK,                                     // 0xB2
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_VERTICAL,                    // 0xB3
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_VERTICAL_LEFT,               // 0xB4
+    MO_UNICODE_BOX_DRAWINGS_VERTICAL_SINGLE_LEFT_DOUBLE,       // 0xB5
+    MO_UNICODE_BOX_DRAWINGS_VERTICAL_DOUBLE_LEFT_SINGLE,       // 0xB6
+    MO_UNICODE_BOX_DRAWINGS_DOWN_DOUBLE_LEFT_SINGLE,           // 0xB7
+    MO_UNICODE_BOX_DRAWINGS_DOWN_SINGLE_LEFT_DOUBLE,           // 0xB8
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_VERTICAL_LEFT,              // 0xB9
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_VERTICAL,                   // 0xBA
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_DOWN_LEFT,                  // 0xBB
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_UP_LEFT,                    // 0xBC
+    MO_UNICODE_BOX_DRAWINGS_UP_DOUBLE_LEFT_SINGLE,             // 0xBD
+    MO_UNICODE_BOX_DRAWINGS_UP_SINGLE_LEFT_DOUBLE,             // 0xBE
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_DOWN_LEFT,                   // 0xBF
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_UP_RIGHT,                    // 0xC0
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_UP_HORIZONTAL,               // 0xC1
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_DOWN_HORIZONTAL,             // 0xC2
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_VERTICAL_RIGHT,              // 0xC3
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_HORIZONTAL,                  // 0xC4
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_VERTICAL_HORIZONTAL,         // 0xC5
+    MO_UNICODE_BOX_DRAWINGS_VERTICAL_SINGLE_RIGHT_DOUBLE,      // 0xC6
+    MO_UNICODE_BOX_DRAWINGS_VERTICAL_DOUBLE_RIGHT_SINGLE,      // 0xC7
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_UP_RIGHT,                   // 0xC8
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_DOWN_RIGHT,                 // 0xC9
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_UP_HORIZONTAL,              // 0xCA
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_DOWN_HORIZONTAL,            // 0xCB
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_VERTICAL_RIGHT,             // 0xCC
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_HORIZONTAL,                 // 0xCD
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_VERTICAL_HORIZONTAL,        // 0xCE
+    MO_UNICODE_BOX_DRAWINGS_UP_SINGLE_HORIZONTAL_DOUBLE,       // 0xCF
+    MO_UNICODE_BOX_DRAWINGS_UP_DOUBLE_HORIZONTAL_SINGLE,       // 0xD0
+    MO_UNICODE_BOX_DRAWINGS_DOWN_SINGLE_HORIZONTAL_DOUBLE,     // 0xD1
+    MO_UNICODE_BOX_DRAWINGS_DOWN_DOUBLE_HORIZONTAL_SINGLE,     // 0xD2
+    MO_UNICODE_BOX_DRAWINGS_UP_DOUBLE_RIGHT_SINGLE,            // 0xD3
+    MO_UNICODE_BOX_DRAWINGS_UP_SINGLE_RIGHT_DOUBLE,            // 0xD4
+    MO_UNICODE_BOX_DRAWINGS_DOWN_SINGLE_RIGHT_DOUBLE,          // 0xD5
+    MO_UNICODE_BOX_DRAWINGS_DOWN_DOUBLE_RIGHT_SINGLE,          // 0xD6
+    MO_UNICODE_BOX_DRAWINGS_VERTICAL_DOUBLE_HORIZONTAL_SINGLE, // 0xD7
+    MO_UNICODE_BOX_DRAWINGS_VERTICAL_SINGLE_HORIZONTAL_DOUBLE, // 0xD8
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_UP_LEFT,                     // 0xD9
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_DOWN_RIGHT,                  // 0xDA
+    MO_UNICODE_FULL_BLOCK,                                     // 0xDB
+    MO_UNICODE_LOWER_ONE_EIGHTH_BLOCK,                         // 0xDC
+    MO_UNICODE_FULL_BLOCK,                                     // 0xDD
+    MO_UNICODE_FULL_BLOCK,                                     // 0xDE
+    L'¯',                                                      // 0xDF: Macron
+
+    // 0xE0..0xFF: Greek letters and mathematical symbols
+    'a',  L'ß', 'G',  'p',  'S',  's',  L'µ', 't',
+    L'Ø', L'Ø', 'O',  L'ð', '8',  L'ø', 'e',  'n',
+    MO_UNICODE_BOX_DRAWINGS_DOUBLE_HORIZONTAL,                 // 0xF0
+    L'±', '>',  '<',
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_DOWN_RIGHT,                  // 0xF4
+    MO_UNICODE_BOX_DRAWINGS_LIGHT_UP_LEFT,                     // 0xF5
+    L'÷', '~',
+    L'°', L'·', L'·', 'v',  'n',  L'²',
+    MO_UNICODE_FULL_BLOCK,                                     // 0xFE
+    MO_UNICODE_NO_BREAK_SPACE                                  // 0xFF
+};
+
+static const MO_UINT32 g_CgaPaletteMode4[4] =
+{
+    0xFF000000U, /* Black */
+    0xFF55FFFFU, /* Light Cyan */
+    0xFFFF55FFU, /* Light Magenta */
+    0xFFFFFFFFU  /* White */
+};
+
+static const MO_UINT32 g_CgaPaletteMode5[4] =
+{
+    0xFF000000U, /* Black */
+    0xFF55FFFFU, /* Light Cyan */
+    0xFFFF5555U, /* Light Red */
+    0xFFFFFFFFU  /* White */
+};
+
+static MO_UINT32 g_GraphicsRawPixels[720 * 480];
+static MO_INT16 g_ActiveDisplayWidth = 0;
+static MO_INT16 g_ActiveDisplayHeight = 0;
+static uint8_t g_WaitFrameDivider = 0U;
+
+static MO_UINT32 MoRvBlendPixelsBgra32(
+    _Mo_In_ MO_UINT32 FirstPixel,
+    _Mo_In_ MO_UINT32 FirstWeight,
+    _Mo_In_ MO_UINT32 SecondPixel,
+    _Mo_In_ MO_UINT32 SecondWeight,
+    _Mo_In_ MO_UINT32 TotalWeight)
+{
+    MO_UINT32 Blue = (
+        (FirstPixel & 0xFFU) * FirstWeight +
+        (SecondPixel & 0xFFU) * SecondWeight) / TotalWeight;
+    MO_UINT32 Green = (
+        ((FirstPixel >> 8) & 0xFFU) * FirstWeight +
+        ((SecondPixel >> 8) & 0xFFU) * SecondWeight) / TotalWeight;
+    MO_UINT32 Red = (
+        ((FirstPixel >> 16) & 0xFFU) * FirstWeight +
+        ((SecondPixel >> 16) & 0xFFU) * SecondWeight) / TotalWeight;
+
+    return 0xFF000000U | (Red << 16) | (Green << 8) | Blue;
+}
+
+// Freestanding integer pixel-coverage scaler for BGRA32 framebuffers.
+static MO_VOID MoRvStretchFramebufferBgra32(
+    _Mo_InOut_ PMO_GRAPHICS_FRAMEBUFFER Destination,
+    _Mo_In_ const MO_GRAPHICS_FRAMEBUFFER* Source)
+{
+    MO_UINT32 DstW = 0U;
+    MO_UINT32 DstH = 0U;
+    MO_UINT32 SrcW = 0U;
+    MO_UINT32 SrcH = 0U;
+    MO_UINT32 DstY = 0U;
+
+    if (Destination == nullptr ||
+        Source == nullptr ||
+        Destination->Base == nullptr ||
+        Source->Base == nullptr ||
+        Destination->Size.Width <= 0 ||
+        Destination->Size.Height <= 0 ||
+        Source->Size.Width <= 0 ||
+        Source->Size.Height <= 0)
+    {
+        return;
+    }
+
+    DstW = (MO_UINT32)Destination->Size.Width;
+    DstH = (MO_UINT32)Destination->Size.Height;
+    SrcW = (MO_UINT32)Source->Size.Width;
+    SrcH = (MO_UINT32)Source->Size.Height;
+
+    for (DstY = 0U; DstY < DstH; ++DstY)
+    {
+        MO_UINT32 SpanY0 = DstY * SrcH;
+        MO_UINT32 SpanY1 = SpanY0 + SrcH;
+        MO_UINT32 SrcY0 = SpanY0 / DstH;
+        MO_UINT32 SrcY1 = (SpanY1 - 1U) / DstH;
+        PMO_UINT32 DstRow = (PMO_UINT32)(
+            (PMO_UINT8)Destination->Base + DstY * Destination->Pitch);
+        const MO_UINT32* SrcRow0 = (const MO_UINT32*)(
+            (const MO_UINT8*)Source->Base + SrcY0 * Source->Pitch);
+        const MO_UINT32* SrcRow1 = (const MO_UINT32*)(
+            (const MO_UINT8*)Source->Base + SrcY1 * Source->Pitch);
+        MO_UINT32 WeightY0 = DstH;
+        MO_UINT32 WeightY1 = 0U;
+        MO_UINT32 DstX = 0U;
+
+        if (SrcY0 != SrcY1)
+        {
+            MO_UINT32 BoundaryY = (SrcY0 + 1U) * DstH;
+            WeightY0 = BoundaryY - SpanY0;
+            WeightY1 = SpanY1 - BoundaryY;
+        }
+
+        if (SrcW == DstW)
+        {
+            if (WeightY1 == 0U)
+            {
+                for (DstX = 0U; DstX < DstW; ++DstX)
+                {
+                    DstRow[DstX] = SrcRow0[DstX];
+                }
+            }
+            else
+            {
+                for (DstX = 0U; DstX < DstW; ++DstX)
+                {
+                    DstRow[DstX] = MoRvBlendPixelsBgra32(
+                        SrcRow0[DstX],
+                        WeightY0,
+                        SrcRow1[DstX],
+                        WeightY1,
+                        DstH);
+                }
+            }
+            continue;
+        }
+
+        for (DstX = 0U; DstX < DstW; ++DstX)
+        {
+            MO_UINT32 SpanX0 = DstX * SrcW;
+            MO_UINT32 SpanX1 = SpanX0 + SrcW;
+            MO_UINT32 SrcX0 = SpanX0 / DstW;
+            MO_UINT32 SrcX1 = (SpanX1 - 1U) / DstW;
+            MO_UINT32 TopPixel = SrcRow0[SrcX0];
+
+            if (SrcX0 != SrcX1)
+            {
+                MO_UINT32 BoundaryX = (SrcX0 + 1U) * DstW;
+                MO_UINT32 WeightX0 = BoundaryX - SpanX0;
+                MO_UINT32 WeightX1 = SpanX1 - BoundaryX;
+                TopPixel = MoRvBlendPixelsBgra32(
+                    SrcRow0[SrcX0],
+                    WeightX0,
+                    SrcRow0[SrcX1],
+                    WeightX1,
+                    DstW);
+                if (WeightY1 != 0U)
+                {
+                    MO_UINT32 BottomPixel = MoRvBlendPixelsBgra32(
+                        SrcRow1[SrcX0],
+                        WeightX0,
+                        SrcRow1[SrcX1],
+                        WeightX1,
+                        DstW);
+                    TopPixel = MoRvBlendPixelsBgra32(
+                        TopPixel,
+                        WeightY0,
+                        BottomPixel,
+                        WeightY1,
+                        DstH);
+                }
+            }
+            else if (WeightY1 != 0U)
+            {
+                TopPixel = MoRvBlendPixelsBgra32(
+                    TopPixel,
+                    WeightY0,
+                    SrcRow1[SrcX0],
+                    WeightY1,
+                    DstH);
+            }
+
+            DstRow[DstX] = TopPixel;
+        }
+    }
+}
+
+static const MO_UINT8* lookup_laffstd_glyph(uint8_t cp437_char)
+{
+    const MO_UINT8* glyph =
+        MoBitmapFontLaffStd.Query(g_Cp437ToUnicode[cp437_char]);
+    if (glyph == nullptr)
+    {
+        glyph = (cp437_char == 0U || cp437_char == 0x20U ||
+            cp437_char == 0xFFU)
+            ? MoBitmapFontLaffStd.Query(MO_UNICODE_SPACE)
+            : MoBitmapFontLaffStd.Query(MO_UNICODE_FULL_BLOCK);
+    }
+    return glyph;
+}
+
+static void ensure_display_size(MO_INT16 width, MO_INT16 height)
+{
+    if (!display_frame_buffer.Base ||
+        g_ActiveDisplayWidth != width ||
+        g_ActiveDisplayHeight != height)
+    {
+        MoRvDisplayCreate(width, height, &display_frame_buffer);
+        g_ActiveDisplayWidth = width;
+        g_ActiveDisplayHeight = height;
+    }
+}
+
+static void present_display_frame(void)
+{
+    MO_INT16 cell_w = MoBitmapFontLaffStd.Size.Width;
+    MO_INT16 cell_h = MoBitmapFontLaffStd.Size.Height;
+    MO_INT16 text_w = (MO_INT16)(BIOS_TEXT_COLUMNS * cell_w);
+    MO_INT16 text_h = (MO_INT16)(BIOS_TEXT_ROWS * cell_h);
+    PBIOS_DATA_AREA bda = (PBIOS_DATA_AREA)(mem + BIOS_BDA_PHYSICAL_BASE);
+    uint8_t is_graphics = (io_ports[0x3B8] & 2U) ? 1U : 0U;
+
+    if (!is_graphics)
+    {
+        const uint16_t* vram =
+            (const uint16_t*)(mem + BIOS_TEXT_VRAM_PHYSICAL_BASE);
+        uint32_t page_base = bda->VideoMemoryWordOffset & 0x3FFFU;
+        MO_BOOL blink_on = ((bda->DailyTimerCounter & 8U) == 0U)
+            ? MO_TRUE
+            : MO_FALSE;
+        uint32_t cur_start = (bda->CursorStartScanLine < 8U)
+            ? ((uint32_t)bda->CursorStartScanLine * (uint32_t)cell_h) / 8U
+            : (uint32_t)(cell_h - 3);
+        uint32_t cur_end = (bda->CursorEndScanLine < 8U)
+            ? (((uint32_t)bda->CursorEndScanLine + 1U) *
+                (uint32_t)cell_h - 1U) / 8U
+            : (uint32_t)(cell_h - 1);
+
+        ensure_display_size(text_w, text_h);
+        if (!display_frame_buffer.Base)
+        {
+            return;
+        }
+
+        if (cur_end >= (uint32_t)cell_h)
+        {
+            cur_end = (uint32_t)(cell_h - 1);
+        }
+
+        for (uint32_t row = 0U; row < BIOS_TEXT_ROWS; ++row)
+        {
+            for (uint32_t col = 0U; col < BIOS_TEXT_COLUMNS; ++col)
+            {
+                uint16_t cell = vram[
+                    (page_base + row * BIOS_TEXT_COLUMNS + col) & 0x7FFFU];
+                uint8_t ch = (uint8_t)(cell & 0xFFU);
+                uint8_t attr = (uint8_t)(cell >> 8);
+                MO_UINT32 fg = g_CgaTextPalette[attr & 0x0FU];
+                MO_UINT32 bg = g_CgaTextPalette[(attr >> 4) & 0x07U];
+                const MO_UINT8* glyph = lookup_laffstd_glyph(ch);
+                MO_BOOL draw_cursor = (
+                    bda->CursorVisible != 0U &&
+                    blink_on &&
+                    row == bda->CrtCursorRow &&
+                    col == bda->CrtCursorColumn &&
+                    cur_start <= cur_end)
+                    ? MO_TRUE
+                    : MO_FALSE;
+
+                for (uint32_t gy = 0U; gy < (uint32_t)cell_h; ++gy)
+                {
+                    uint8_t bits = (glyph != nullptr) ? glyph[gy] : 0U;
+                    MO_BOOL invert_line = (
+                        draw_cursor && gy >= cur_start && gy <= cur_end)
+                        ? MO_TRUE
+                        : MO_FALSE;
+                    PMO_UINT32 dst = (PMO_UINT32)(
+                        (PMO_UINT8)display_frame_buffer.Base +
+                        (row * (uint32_t)cell_h + gy) *
+                        display_frame_buffer.Pitch) +
+                        col * (uint32_t)cell_w;
+
+                    for (uint32_t gx = 0U; gx < (uint32_t)cell_w; ++gx)
+                    {
+                        MO_BOOL pixel_set =
+                            ((bits & (uint8_t)(0x80U >> gx)) != 0U)
+                                ? MO_TRUE
+                                : MO_FALSE;
+                        if (invert_line)
+                        {
+                            pixel_set = pixel_set ? MO_FALSE : MO_TRUE;
+                        }
+                        dst[gx] = pixel_set ? fg : bg;
+                    }
+                }
+            }
+        }
+
+        MoRvDisplayPresent();
+        return;
+    }
+
+    if (bda->CgaGraphicsModeFlag != 0U)
+    {
+        const uint8_t* cga_vram = mem + BIOS_TEXT_VRAM_PHYSICAL_BASE;
+        const MO_UINT32* pal4 = (bda->VideoMode == 5U)
+            ? g_CgaPaletteMode5
+            : g_CgaPaletteMode4;
+        MO_GRAPHICS_FRAMEBUFFER src_fb = { 0 };
+        uint32_t max_cols = (bda->VideoMode == 6U)
+            ? BIOS_TEXT_COLUMNS
+            : BIOS_CGA_MEDRES_COLUMNS;
+        uint32_t scale_x = (bda->VideoMode == 6U) ? 1U : 2U;
+
+        ensure_display_size(text_w, text_h);
+        if (!display_frame_buffer.Base)
+        {
+            return;
+        }
+
+        for (uint32_t y = 0U; y < 200U; ++y)
+        {
+            const uint8_t* src_line = cga_vram +
+                ((y & 1U) ? 0x2000U : 0x0000U) + (y >> 1) * 80U;
+            PMO_UINT32 dst_line = g_GraphicsRawPixels + y * 640U;
+
+            if (bda->VideoMode == 6U)
+            {
+                for (uint32_t bx = 0U; bx < 80U; ++bx)
+                {
+                    uint8_t b = src_line[bx];
+                    for (uint32_t bit = 0U; bit < 8U; ++bit)
+                    {
+                        dst_line[bx * 8U + bit] =
+                            ((b & (uint8_t)(0x80U >> bit)) != 0U)
+                                ? 0xFFFFFFFFU
+                                : 0xFF000000U;
+                    }
+                }
+            }
+            else
+            {
+                for (uint32_t bx = 0U; bx < 80U; ++bx)
+                {
+                    uint8_t b = src_line[bx];
+                    for (uint32_t px = 0U; px < 4U; ++px)
+                    {
+                        uint8_t idx = (uint8_t)((b >> (6U - px * 2U)) & 3U);
+                        MO_UINT32 color = pal4[idx];
+                        dst_line[bx * 8U + px * 2U] = color;
+                        dst_line[bx * 8U + px * 2U + 1U] = color;
+                    }
+                }
+            }
+        }
+
+        src_fb.Base = g_GraphicsRawPixels;
+        src_fb.Size.Width = 640;
+        src_fb.Size.Height = 200;
+        src_fb.Pitch = 640U * sizeof(MO_UINT32);
+        MoRvStretchFramebufferBgra32(&display_frame_buffer, &src_fb);
+
+        // Overlay full-height LaffStd glyphs for INT 10h graphics text cells
+        // that have not been overwritten in B800 VRAM.
+        for (uint32_t row = 0U; row < BIOS_TEXT_ROWS; ++row)
+        {
+            for (uint32_t col = 0U; col < max_cols; ++col)
+            {
+                const BIOS_GRAPHICS_TEXT_CELL* gcell =
+                    &g_BiosContext.GraphicsTextCells[
+                        row * BIOS_TEXT_COLUMNS + col];
+                const MO_UINT8* glyph = nullptr;
+                MO_UINT32 fg = 0U;
+
+                if (gcell->Valid == 0U ||
+                    gcell->VramChecksum != BiosComputeCgaCellSignature(
+                        cga_vram,
+                        bda->VideoMode,
+                        (MO_UINT8)row,
+                        (MO_UINT8)col))
+                {
+                    continue;
+                }
+
+                glyph = lookup_laffstd_glyph(gcell->Character);
+                fg = (bda->VideoMode == 6U)
+                    ? (((gcell->Attribute & 1U) != 0U)
+                        ? 0xFFFFFFFFU
+                        : 0xFF000000U)
+                    : pal4[gcell->Attribute & 3U];
+
+                for (uint32_t gy = 0U; gy < (uint32_t)cell_h; ++gy)
+                {
+                    uint8_t bits = (glyph != nullptr) ? glyph[gy] : 0U;
+                    PMO_UINT32 dst = (PMO_UINT32)(
+                        (PMO_UINT8)display_frame_buffer.Base +
+                        (row * (uint32_t)cell_h + gy) *
+                        display_frame_buffer.Pitch) +
+                        col * (uint32_t)cell_w * scale_x;
+
+                    for (uint32_t gx = 0U; gx < (uint32_t)cell_w; ++gx)
+                    {
+                        MO_BOOL set = ((bits & (uint8_t)(0x80U >> gx)) != 0U)
+                            ? MO_TRUE
+                            : MO_FALSE;
+                        MO_UINT32 out_px = set ? fg : 0xFF000000U;
+                        if (scale_x == 2U)
+                        {
+                            dst[gx * 2U] = out_px;
+                            dst[gx * 2U + 1U] = out_px;
+                        }
+                        else
+                        {
+                            dst[gx] = out_px;
+                        }
+                    }
+                }
+            }
+        }
+
+        MoRvDisplayPresent();
+        return;
+    }
+
+    if (!GRAPHICS_X || !GRAPHICS_Y || GRAPHICS_X > 720U || GRAPHICS_Y > 480U)
+    {
+        return;
+    }
+
+    // Hercules 720x348 graphics stretched vertically to match text height 475
+    ensure_display_size((MO_INT16)GRAPHICS_X, text_h);
+    if (!display_frame_buffer.Base)
+    {
+        return;
+    }
+
+    vid_mem_base = mem + 0xB0000 + 0x8000 * (io_ports[0x3B8] >> 7);
+    for (uint32_t y = 0U; y < GRAPHICS_Y; ++y)
+    {
+        const uint8_t* hgc_line = vid_mem_base +
+            0x2000U * (y & 3U) + (y >> 2) * (GRAPHICS_X / 8U);
+        PMO_UINT32 dst_line = g_GraphicsRawPixels + y * GRAPHICS_X;
+        for (uint32_t bx = 0U; bx < (GRAPHICS_X / 8U); ++bx)
+        {
+            uint8_t b = hgc_line[bx];
+            for (uint32_t bit = 0U; bit < 8U; ++bit)
+            {
+                dst_line[bx * 8U + bit] =
+                    ((b & (uint8_t)(0x80U >> bit)) != 0U)
+                        ? 0xFFFFFFFFU
+                        : 0xFF000000U;
+            }
+        }
+    }
+
+    {
+        MO_GRAPHICS_FRAMEBUFFER src_fb = { 0 };
+        src_fb.Base = g_GraphicsRawPixels;
+        src_fb.Size.Width = (MO_INT16)GRAPHICS_X;
+        src_fb.Size.Height = (MO_INT16)GRAPHICS_Y;
+        src_fb.Pitch = GRAPHICS_X * sizeof(MO_UINT32);
+        MoRvStretchFramebufferBgra32(&display_frame_buffer, &src_fb);
+    }
+
+    MoRvDisplayPresent();
+}
+
 static MO_VOID MOAPI host_bios_put_char(
     _Mo_In_Opt_ MO_POINTER UserContext,
     _Mo_In_ MO_UINT8 Character)
 {
     MO_UNREFERENCED_PARAMETER(UserContext);
     (void)_write(1, &Character, 1);
+}
+
+static MO_CONST MO_UINT8* MOAPI host_bios_query_glyph(
+    _Mo_In_ MO_UINT8 Cp437Character,
+    _Mo_Out_ PMO_UINT8 GlyphHeight)
+{
+    *GlyphHeight = (MO_UINT8)MoBitmapFontLaffStd.Size.Height;
+    return lookup_laffstd_glyph(Cp437Character);
 }
 
 static MO_VOID MOAPI host_bios_query_rtc(
@@ -699,13 +1276,6 @@ static MO_VOID MOAPI host_bios_write_port8(
             GRAPHICS_Y = (uint32_t)Value * 4U;
         }
     }
-    else if (Port == BIOS_PORT_HGC_MODE &&
-        (Value & 2U) == 0U &&
-        display_frame_buffer.Base != nullptr)
-    {
-        MoRvDisplayDestroy();
-        display_frame_buffer.Base = nullptr;
-    }
 }
 
 static int open_disk_image(const char* path)
@@ -803,6 +1373,10 @@ static uint8_t execute_bios_trap(uint8_t trap_slot)
     {
         regs8[FLAG_IF] = 1;
         int8_asap = 1;
+        if ((g_WaitFrameDivider++ & 0x0FU) == 0U)
+        {
+            present_display_frame();
+        }
         host_sleep_one_ms();
     }
 
@@ -820,6 +1394,7 @@ int main_8086tiny(int argc, char **argv)
     {
         nullptr,
         host_bios_put_char,
+        host_bios_query_glyph,
         host_bios_query_rtc,
         host_bios_read_disk,
         host_bios_write_disk,
@@ -831,6 +1406,9 @@ int main_8086tiny(int argc, char **argv)
     memset(io_ports, 0, sizeof(io_ports));
     disk[0] = -1;
     disk[1] = -1;
+    g_ActiveDisplayWidth = 0;
+    g_ActiveDisplayHeight = 0;
+    g_WaitFrameDivider = 0U;
 
     init_instruction_tables();
 
@@ -889,9 +1467,12 @@ int main_8086tiny(int argc, char **argv)
     regs16[REG_SS] = 0x0000;
     regs16[REG_SP] = BIOS_BOOT_SECTOR_OFFSET;
 
+    present_display_frame();
+
     for (;
-        opcode_stream = mem + 16 * regs16[REG_CS] + reg_ip,
-        opcode_stream != mem;)
+        !MoRvDisplayIsClosed() &&
+        (opcode_stream = mem + 16 * regs16[REG_CS] + reg_ip,
+        opcode_stream != mem);)
     {
         set_opcode(*opcode_stream);
 
@@ -1413,102 +1994,7 @@ int main_8086tiny(int argc, char **argv)
 
         if (!(inst_counter % GRAPHICS_UPDATE_DELAY))
         {
-            if (io_ports[0x3B8] & 2)
-            {
-                if (!display_frame_buffer.Base)
-                {
-                    for (uint32_t i = 0; i < 256; ++i)
-                    {
-                        uint8_t red = (uint8_t)((i >> 5) & 7);
-                        uint8_t green = (uint8_t)((i >> 2) & 7);
-                        uint8_t blue = (uint8_t)(i & 3);
-
-                        red = (uint8_t)((red << 5) | (red << 2) | (red >> 1));
-                        green = (uint8_t)(
-                            (green << 5) | (green << 2) | (green >> 1));
-                        blue = (uint8_t)(blue * 85);
-
-                        rgb332_colors[i] =
-                            (MO_UINT32_C(0xFF) << 24) |
-                            ((MO_UINT32)red << 16) |
-                            ((MO_UINT32)green << 8) |
-                            (MO_UINT32)blue;
-                    }
-
-                    for (uint32_t i = 0; i < 16; ++i)
-                    {
-                        pixel_colors[i] = mem[0x4AC]
-                            ? (uint32_t)cga_colors[(i & 12) >> 2] +
-                            ((uint32_t)cga_colors[i & 3] << 16)
-                            : UINT32_C(0xFF) * (
-                                ((uint32_t)(i & 1) << 24) +
-                                ((uint32_t)(i & 2) << 15) +
-                                ((uint32_t)(i & 4) << 6) +
-                                ((uint32_t)(i & 8) >> 3));
-                    }
-
-                    for (uint32_t i = 0;
-                        i < GRAPHICS_X * GRAPHICS_Y / 4;
-                        ++i)
-                    {
-                        vid_addr_lookup[i] =
-                            i / GRAPHICS_X * (GRAPHICS_X / 8) +
-                            (i / 2) % (GRAPHICS_X / 8) +
-                            0x2000 * (
-                                mem[0x4AC]
-                                ? (2 * i / GRAPHICS_X) % 2
-                                : (4 * i / GRAPHICS_X) % 4);
-                    }
-
-                    MoRvDisplayCreate(
-                        (MO_INT16)GRAPHICS_X,
-                        (MO_INT16)GRAPHICS_Y,
-                        &display_frame_buffer);
-                }
-
-                vid_mem_base =
-                    mem +
-                    0xB0000 +
-                    0x8000 * (
-                        mem[0x4AC]
-                        ? 1
-                        : io_ports[0x3B8] >> 7);
-
-                uint32_t pixel_group_count = GRAPHICS_X * GRAPHICS_Y / 4;
-                uint32_t pixel_groups_per_line = GRAPHICS_X / 4;
-
-                for (uint32_t i = 0; i < pixel_group_count; ++i)
-                {
-                    uint32_t packed_colors =
-                        pixel_colors[
-                            15 & (
-                                vid_mem_base[vid_addr_lookup[i]] >>
-                                (4 * !(i & 1)))];
-
-                    PMO_UINT32 destination =
-                        (PMO_UINT32)(
-                            (PMO_UINT8)display_frame_buffer.Base +
-                            (i / pixel_groups_per_line) *
-                            display_frame_buffer.Pitch) +
-                        (i % pixel_groups_per_line) * 4;
-
-                    destination[0] =
-                        rgb332_colors[(uint8_t)(packed_colors >> 0)];
-                    destination[1] =
-                        rgb332_colors[(uint8_t)(packed_colors >> 8)];
-                    destination[2] =
-                        rgb332_colors[(uint8_t)(packed_colors >> 16)];
-                    destination[3] =
-                        rgb332_colors[(uint8_t)(packed_colors >> 24)];
-                }
-
-                MoRvDisplayPresent();
-            }
-            else if (display_frame_buffer.Base)
-            {
-                MoRvDisplayDestroy();
-                display_frame_buffer.Base = nullptr;
-            }
+            present_display_frame();
         }
 
         if (trap_flag)
@@ -1522,22 +2008,14 @@ int main_8086tiny(int argc, char **argv)
             regs8[FLAG_IF] &&
             !regs8[FLAG_TF])
         {
+            MO_UINT16 key_event = 0;
+
             pc_interrupt(0xA);
             int8_asap = 0;
 
-            if (display_frame_buffer.Base)
+            if (MoRvDisplayReadKey(&key_event))
             {
-                MO_UINT16 key_event = 0;
-
-                if (MoRvDisplayReadKey(&key_event))
-                {
-                    CAST(uint16_t)mem[0x4A6] = key_event;
-                    pc_interrupt(7);
-                }
-            }
-            else if (_kbhit())
-            {
-                mem[0x4A6] = _getch();
+                CAST(uint16_t)mem[0x4A6] = key_event;
                 pc_interrupt(7);
             }
         }

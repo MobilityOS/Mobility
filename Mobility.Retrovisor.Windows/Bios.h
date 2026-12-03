@@ -36,17 +36,21 @@
 #define BIOS_VBIOS_OEM_SIGNATURE_OFFSET 0x001EU
 #define BIOS_VBIOS_INT10_STUB_OFFSET 0x0040U
 
+#define BIOS_INT41_OFFSET 0xE401U
 #define BIOS_ROM_CONFIG_OFFSET 0xE6F5U
 #define BIOS_INT1E_18SPT_OFFSET 0xEFC7U
 #define BIOS_INT1E_9SPT_OFFSET 0xEFD2U
+#define BIOS_INT1F_FONT_OFFSET 0xF400U
 #define BIOS_IRET_TRAP_OFFSET 0xF800U
 #define BIOS_IRET_TRAP_PHYSICAL_BASE 0xFF800U
 #define BIOS_IRET_TRAP_COUNT 256U
 #define BIOS_TRAP_SLOT_POST 0x80U
-#define BIOS_INT41_OFFSET 0xFE41U
+#define BIOS_CGA_FONT_OFFSET 0xFA6EU
+#define BIOS_CGA_FONT_HALF_SIZE 0x0400U
 #define BIOS_RESET_VECTOR_OFFSET 0xFFF0U
 
 #define BIOS_TEXT_COLUMNS 80U
+#define BIOS_CGA_MEDRES_COLUMNS 40U
 #define BIOS_TEXT_ROWS 25U
 #define BIOS_TEXT_CELL_COUNT (BIOS_TEXT_COLUMNS * BIOS_TEXT_ROWS)
 #define BIOS_SECTOR_SIZE 512U
@@ -269,9 +273,22 @@ typedef struct _BIOS_REGISTERS
     MO_UINT16 Flags;
 } BIOS_REGISTERS, *PBIOS_REGISTERS;
 
+typedef struct _BIOS_GRAPHICS_TEXT_CELL
+{
+    MO_UINT8 Valid;
+    MO_UINT8 Character;
+    MO_UINT8 Attribute;
+    MO_UINT8 OpaqueBackground;
+    MO_UINT32 VramChecksum;
+} BIOS_GRAPHICS_TEXT_CELL, *PBIOS_GRAPHICS_TEXT_CELL;
+
 typedef MO_VOID (MOAPI *PBIOS_PUT_CONSOLE_CHAR_CALLBACK)(
     _Mo_In_Opt_ MO_POINTER UserContext,
     _Mo_In_ MO_UINT8 Character);
+
+typedef MO_CONST MO_UINT8* (MOAPI *PBIOS_QUERY_FONT_GLYPH_CALLBACK)(
+    _Mo_In_ MO_UINT8 Cp437Character,
+    _Mo_Out_ PMO_UINT8 GlyphHeight);
 
 typedef MO_VOID (MOAPI *PBIOS_QUERY_RTC_CALLBACK)(
     _Mo_In_Opt_ MO_POINTER UserContext,
@@ -297,6 +314,7 @@ typedef struct _BIOS_HOST_CALLBACKS
 {
     MO_POINTER UserContext;
     PBIOS_PUT_CONSOLE_CHAR_CALLBACK PutConsoleChar;
+    PBIOS_QUERY_FONT_GLYPH_CALLBACK QueryFontGlyph;
     PBIOS_QUERY_RTC_CALLBACK QueryRtcTime;
     PBIOS_DISK_IO_CALLBACK ReadDiskBytes;
     PBIOS_DISK_IO_CALLBACK WriteDiskBytes;
@@ -317,26 +335,22 @@ typedef struct _BIOS_CONTEXT
     MO_UINT16 HardDiskMaxSector;
     MO_UINT8 FloppySectorsPerTrack;
     MO_UINT16 LastInt8Milliseconds;
-    MO_UINT8 LastKeyFromWindow;
     MO_UINT8 PendingScancodes[BIOS_PENDING_SCANCODE_CAPACITY];
     MO_UINT8 PendingScancodeHead;
     MO_UINT8 PendingScancodeCount;
     MO_UINT16 PendingTimerHooks;
-    MO_UINT8 VmemTickCounter;
-    MO_BOOL VmemInUpdate;
-    MO_BOOL VramDirty;
-    MO_UINT8 LastAttribute;
-    MO_UINT8 InternalCursorX;
-    MO_UINT8 InternalCursorY;
-    MO_UINT8 LastCrtCursorX;
-    MO_UINT8 LastCrtCursorY;
-    MO_UINT16 TextShadowBuffer[BIOS_TEXT_CELL_COUNT];
-    MO_UINT16 CursorCharBuffer[BIOS_TEXT_CELL_COUNT];
+    BIOS_GRAPHICS_TEXT_CELL GraphicsTextCells[BIOS_TEXT_CELL_COUNT];
     MO_BOOL VbiosPacketSynced;
     MO_UINT8 VbiosWriteIndex;
     MO_UINT8 VbiosReadIndex;
     MO_UINT16 VbiosPacketWords[BIOS_VBIOS_PACKET_WORD_COUNT];
 } BIOS_CONTEXT, *PBIOS_CONTEXT;
+
+MO_EXTERN_C MO_UINT32 MOAPI BiosComputeCgaCellSignature(
+    _Mo_In_ const MO_UINT8* CgaVramBase,
+    _Mo_In_ MO_UINT8 VideoMode,
+    _Mo_In_ MO_UINT8 Row,
+    _Mo_In_ MO_UINT8 Column);
 
 MO_EXTERN_C MO_VOID MOAPI BiosInitializeRom(
     _Mo_InOut_ PBIOS_CONTEXT Context,

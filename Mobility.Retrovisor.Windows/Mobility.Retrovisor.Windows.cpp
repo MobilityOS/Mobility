@@ -208,14 +208,46 @@ namespace
 {
     constexpr wchar_t DisplayWindowClassName[] =
         L"Mobility.Retrovisor.Windows.Display";
+    constexpr UINT DisplayResizeMessage = WM_APP + 1;
+    constexpr DWORD DisplayWindowStyle =
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 
     HANDLE g_DisplayThread = nullptr;
     HANDLE g_DisplayReadyEvent = nullptr;
     HWND g_DisplayWindow = nullptr;
+    volatile MO_BOOL g_DisplayClosed = MO_FALSE;
 
+    std::mutex g_DisplayBufferLock;
     std::vector<MO_UINT32> g_DisplayPixels;
     MO_GRAPHICS_FRAMEBUFFER g_DisplayFrameBuffer = {};
     BITMAPINFO g_DisplayBitmapInformation = {};
+
+    MO_VOID MoRvDisplayConfigureFramebufferLocked(
+        _In_ MO_INT16 Width,
+        _In_ MO_INT16 Height)
+    {
+        MO_UINTN PixelCount = static_cast<MO_UINTN>(Width) * Height;
+        if (g_DisplayPixels.capacity() < MO_UINTN_C(1024 * 768))
+        {
+            g_DisplayPixels.reserve(MO_UINTN_C(1024 * 768));
+        }
+        g_DisplayPixels.assign(PixelCount, MO_UINT32_C(0xFF000000));
+
+        g_DisplayFrameBuffer.Base = g_DisplayPixels.data();
+        g_DisplayFrameBuffer.Size.Width = Width;
+        g_DisplayFrameBuffer.Size.Height = Height;
+        g_DisplayFrameBuffer.Pitch =
+            static_cast<MO_UINT32>(Width) * sizeof(MO_UINT32);
+
+        g_DisplayBitmapInformation = {};
+        g_DisplayBitmapInformation.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        g_DisplayBitmapInformation.bmiHeader.biWidth = Width;
+        g_DisplayBitmapInformation.bmiHeader.biHeight =
+            -static_cast<LONG>(Height);
+        g_DisplayBitmapInformation.bmiHeader.biPlanes = 1;
+        g_DisplayBitmapInformation.bmiHeader.biBitCount = 32;
+        g_DisplayBitmapInformation.bmiHeader.biCompression = BI_RGB;
+    }
 
     constexpr MO_UINT32 KeyboardQueueCapacity = MO_UINT32_C(256);
 
@@ -361,6 +393,10 @@ namespace
             return 0;
         }
 
+        KeyboardState[VK_MENU] = 0;
+        KeyboardState[VK_LMENU] = 0;
+        KeyboardState[VK_RMENU] = 0;
+
         WCHAR Characters[4] = {};
         int CharacterCount = ::ToUnicodeEx(
             VirtualKey,
@@ -433,6 +469,54 @@ namespace
         ::MoRvDisplayEnqueueKey(KeyEvent);
     }
 
+    MO_VOID MoRvDisplayEnsureClientSize(
+        _In_ HWND WindowHandle,
+        _In_ LONG ClientWidth,
+        _In_ LONG ClientHeight)
+    {
+        if (!WindowHandle || ClientWidth <= 0 || ClientHeight <= 0)
+        {
+            return;
+        }
+
+        for (MO_UINT32 Pass = 0; Pass < 2; ++Pass)
+        {
+            RECT ClientRectangle = {};
+            RECT WindowRectangle = {};
+            if (!::GetClientRect(WindowHandle, &ClientRectangle) ||
+                !::GetWindowRect(WindowHandle, &WindowRectangle))
+            {
+                break;
+            }
+
+            LONG CurrentClientWidth =
+                ClientRectangle.right - ClientRectangle.left;
+            LONG CurrentClientHeight =
+                ClientRectangle.bottom - ClientRectangle.top;
+            if (CurrentClientWidth == ClientWidth &&
+                CurrentClientHeight == ClientHeight)
+            {
+                break;
+            }
+
+            LONG TargetWindowWidth =
+                (WindowRectangle.right - WindowRectangle.left) +
+                (ClientWidth - CurrentClientWidth);
+            LONG TargetWindowHeight =
+                (WindowRectangle.bottom - WindowRectangle.top) +
+                (ClientHeight - CurrentClientHeight);
+
+            ::SetWindowPos(
+                WindowHandle,
+                nullptr,
+                0,
+                0,
+                TargetWindowWidth,
+                TargetWindowHeight,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
     LRESULT CALLBACK MoRvDisplayWindowProcedure(
         _In_ HWND hWnd,
         _In_ UINT uMsg,
@@ -450,25 +534,70 @@ namespace
         case WM_CHAR:
         case WM_SYSCHAR:
             return 0;
+        case DisplayResizeMessage:
+        {
+            ::MoRvDisplayEnsureClientSize(
+                hWnd,
+                static_cast<LONG>(wParam),
+                static_cast<LONG>(lParam));
+
+            ::InvalidateRect(hWnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_DPICHANGED:
+        {
+            const RECT* SuggestedRectangle =
+                reinterpret_cast<const RECT*>(lParam);
+            if (SuggestedRectangle)
+            {
+                ::SetWindowPos(
+                    hWnd,
+                    nullptr,
+                    SuggestedRectangle->left,
+                    SuggestedRectangle->top,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+
+            LONG TargetWidth = 0;
+            LONG TargetHeight = 0;
+            {
+                std::lock_guard<std::mutex> LockGuard(g_DisplayBufferLock);
+                TargetWidth = g_DisplayFrameBuffer.Size.Width;
+                TargetHeight = g_DisplayFrameBuffer.Size.Height;
+            }
+
+            ::MoRvDisplayEnsureClientSize(hWnd, TargetWidth, TargetHeight);
+            ::InvalidateRect(hWnd, nullptr, FALSE);
+            return 0;
+        }
         case WM_PAINT:
         {
             PAINTSTRUCT PaintStructure = {};
             HDC DeviceContext = ::BeginPaint(hWnd, &PaintStructure);
 
-            ::StretchDIBits(
-                DeviceContext,
-                0,
-                0,
-                g_DisplayFrameBuffer.Size.Width,
-                g_DisplayFrameBuffer.Size.Height,
-                0,
-                0,
-                g_DisplayFrameBuffer.Size.Width,
-                g_DisplayFrameBuffer.Size.Height,
-                g_DisplayFrameBuffer.Base,
-                &g_DisplayBitmapInformation,
-                DIB_RGB_COLORS,
-                SRCCOPY);
+            {
+                std::lock_guard<std::mutex> LockGuard(g_DisplayBufferLock);
+
+                if (g_DisplayFrameBuffer.Base)
+                {
+                    ::StretchDIBits(
+                        DeviceContext,
+                        0,
+                        0,
+                        g_DisplayFrameBuffer.Size.Width,
+                        g_DisplayFrameBuffer.Size.Height,
+                        0,
+                        0,
+                        g_DisplayFrameBuffer.Size.Width,
+                        g_DisplayFrameBuffer.Size.Height,
+                        g_DisplayFrameBuffer.Base,
+                        &g_DisplayBitmapInformation,
+                        DIB_RGB_COLORS,
+                        SRCCOPY);
+                }
+            }
 
             ::EndPaint(hWnd, &PaintStructure);
 
@@ -477,6 +606,7 @@ namespace
         case WM_ERASEBKGND:
             return 1;
         case WM_CLOSE:
+            g_DisplayClosed = MO_TRUE;
             ::DestroyWindow(hWnd);
             return 0;
         case WM_DESTROY:
@@ -514,21 +644,27 @@ namespace
             return 0;
         }
 
-        DWORD WindowStyle = WS_OVERLAPPED | WS_CAPTION;
+        LONG InitialWidth = 0;
+        LONG InitialHeight = 0;
+        {
+            std::lock_guard<std::mutex> LockGuard(g_DisplayBufferLock);
+            InitialWidth = g_DisplayFrameBuffer.Size.Width;
+            InitialHeight = g_DisplayFrameBuffer.Size.Height;
+        }
 
         RECT WindowRectangle = {};
         WindowRectangle.left = 0;
         WindowRectangle.top = 0;
-        WindowRectangle.right = g_DisplayFrameBuffer.Size.Width;
-        WindowRectangle.bottom = g_DisplayFrameBuffer.Size.Height;
+        WindowRectangle.right = InitialWidth;
+        WindowRectangle.bottom = InitialHeight;
 
-        ::AdjustWindowRect(&WindowRectangle, WindowStyle, FALSE);
+        ::AdjustWindowRect(&WindowRectangle, DisplayWindowStyle, FALSE);
 
         g_DisplayWindow = ::CreateWindowExW(
             0,
             DisplayWindowClassName,
             L"Mobility Retrovisor for Windows",
-            WindowStyle,
+            DisplayWindowStyle,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             WindowRectangle.right - WindowRectangle.left,
@@ -545,7 +681,18 @@ namespace
             return 0;
         }
 
+        ::MoRvDisplayEnsureClientSize(
+            g_DisplayWindow,
+            InitialWidth,
+            InitialHeight);
+
         ::ShowWindow(g_DisplayWindow, SW_SHOWNORMAL);
+
+        ::MoRvDisplayEnsureClientSize(
+            g_DisplayWindow,
+            InitialWidth,
+            InitialHeight);
+
         ::UpdateWindow(g_DisplayWindow);
 
         ::SetEvent(g_DisplayReadyEvent);
@@ -570,25 +717,37 @@ MO_EXTERN_C MO_VOID MOAPI MoRvDisplayCreate(
     _Mo_In_ MO_INT16 Height,
     _Mo_Out_ PMO_GRAPHICS_FRAMEBUFFER FrameBuffer)
 {
+    HWND ExistingWindow = g_DisplayWindow;
+    if (g_DisplayThread && ExistingWindow)
+    {
+        {
+            std::lock_guard<std::mutex> LockGuard(g_DisplayBufferLock);
+            ::MoRvDisplayConfigureFramebufferLocked(Width, Height);
+            *FrameBuffer = g_DisplayFrameBuffer;
+        }
+
+        ::SendMessageW(
+            ExistingWindow,
+            DisplayResizeMessage,
+            static_cast<WPARAM>(Width),
+            static_cast<LPARAM>(Height));
+        return;
+    }
+
+    if (g_DisplayThread)
+    {
+        ::WaitForSingleObject(g_DisplayThread, INFINITE);
+        ::CloseHandle(g_DisplayThread);
+        g_DisplayThread = nullptr;
+    }
+
     ::MoRvDisplayClearKeyboardQueue();
+    g_DisplayClosed = MO_FALSE;
 
-    g_DisplayPixels.assign(
-        static_cast<MO_UINTN>(Width) * Height,
-        MO_UINT32_C(0xFF000000));
-
-    g_DisplayFrameBuffer.Base = g_DisplayPixels.data();
-    g_DisplayFrameBuffer.Size.Width = Width;
-    g_DisplayFrameBuffer.Size.Height = Height;
-    g_DisplayFrameBuffer.Pitch =
-        static_cast<MO_UINT32>(Width) * sizeof(MO_UINT32);
-
-    g_DisplayBitmapInformation = {};
-    g_DisplayBitmapInformation.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    g_DisplayBitmapInformation.bmiHeader.biWidth = Width;
-    g_DisplayBitmapInformation.bmiHeader.biHeight = -static_cast<LONG>(Height);
-    g_DisplayBitmapInformation.bmiHeader.biPlanes = 1;
-    g_DisplayBitmapInformation.bmiHeader.biBitCount = 32;
-    g_DisplayBitmapInformation.bmiHeader.biCompression = BI_RGB;
+    {
+        std::lock_guard<std::mutex> LockGuard(g_DisplayBufferLock);
+        ::MoRvDisplayConfigureFramebufferLocked(Width, Height);
+    }
 
     g_DisplayReadyEvent = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
@@ -612,6 +771,11 @@ MO_EXTERN_C MO_VOID MOAPI MoRvDisplayCreate(
     }
 
     *FrameBuffer = g_DisplayFrameBuffer;
+}
+
+MO_EXTERN_C MO_BOOL MOAPI MoRvDisplayIsClosed(MO_VOID)
+{
+    return g_DisplayClosed;
 }
 
 MO_EXTERN_C MO_VOID MOAPI MoRvDisplayPresent(MO_VOID)
@@ -658,9 +822,12 @@ MO_EXTERN_C MO_VOID MOAPI MoRvDisplayDestroy(MO_VOID)
     }
 
     g_DisplayWindow = nullptr;
-    g_DisplayPixels.clear();
-    g_DisplayFrameBuffer = {};
-    g_DisplayBitmapInformation = {};
+    {
+        std::lock_guard<std::mutex> LockGuard(g_DisplayBufferLock);
+        g_DisplayPixels.clear();
+        g_DisplayFrameBuffer = {};
+        g_DisplayBitmapInformation = {};
+    }
 
     ::MoRvDisplayClearKeyboardQueue();
 }
