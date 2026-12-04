@@ -745,17 +745,67 @@ static MO_UINT32 MoRvBlendPixelsBgra32(
     _Mo_In_ MO_UINT32 SecondWeight,
     _Mo_In_ MO_UINT32 TotalWeight)
 {
+    MO_UINT32 HalfWeight = TotalWeight >> 1;
     MO_UINT32 Blue = (
         (FirstPixel & 0xFFU) * FirstWeight +
-        (SecondPixel & 0xFFU) * SecondWeight) / TotalWeight;
+        (SecondPixel & 0xFFU) * SecondWeight +
+        HalfWeight) / TotalWeight;
     MO_UINT32 Green = (
         ((FirstPixel >> 8) & 0xFFU) * FirstWeight +
-        ((SecondPixel >> 8) & 0xFFU) * SecondWeight) / TotalWeight;
+        ((SecondPixel >> 8) & 0xFFU) * SecondWeight +
+        HalfWeight) / TotalWeight;
     MO_UINT32 Red = (
         ((FirstPixel >> 16) & 0xFFU) * FirstWeight +
-        ((SecondPixel >> 16) & 0xFFU) * SecondWeight) / TotalWeight;
+        ((SecondPixel >> 16) & 0xFFU) * SecondWeight +
+        HalfWeight) / TotalWeight;
+    MO_UINT32 Alpha = (
+        ((FirstPixel >> 24) & 0xFFU) * FirstWeight +
+        ((SecondPixel >> 24) & 0xFFU) * SecondWeight +
+        HalfWeight) / TotalWeight;
 
-    return 0xFF000000U | (Red << 16) | (Green << 8) | Blue;
+    return (Alpha << 24) | (Red << 16) | (Green << 8) | Blue;
+}
+
+static MO_UINT32 MoRvSampleRowSpanBgra32(
+    _Mo_In_ const MO_UINT32* SrcRow,
+    _Mo_In_ MO_UINT32 SrcW,
+    _Mo_In_ MO_UINT32 DstW,
+    _Mo_In_ MO_UINT32 SpanX0,
+    _Mo_In_ MO_UINT32 SpanX1,
+    _Mo_In_ MO_UINT32 SrcX0,
+    _Mo_In_ MO_UINT32 SrcX1)
+{
+    MO_UINT32 HalfWeight = SrcW >> 1;
+    MO_UINT32 SumBlue = 0U;
+    MO_UINT32 SumGreen = 0U;
+    MO_UINT32 SumRed = 0U;
+    MO_UINT32 SumAlpha = 0U;
+    MO_UINT32 SrcX = 0U;
+
+    if (SrcX0 == SrcX1)
+    {
+        return SrcRow[SrcX0];
+    }
+
+    for (SrcX = SrcX0; SrcX <= SrcX1; ++SrcX)
+    {
+        MO_UINT32 CellX0 = SrcX * DstW;
+        MO_UINT32 CellX1 = CellX0 + DstW;
+        MO_UINT32 StartX = (CellX0 > SpanX0) ? CellX0 : SpanX0;
+        MO_UINT32 EndX = (CellX1 < SpanX1) ? CellX1 : SpanX1;
+        MO_UINT32 OverlapX = EndX - StartX;
+        MO_UINT32 Pixel = SrcRow[SrcX];
+
+        SumBlue += (Pixel & 0xFFU) * OverlapX;
+        SumGreen += ((Pixel >> 8) & 0xFFU) * OverlapX;
+        SumRed += ((Pixel >> 16) & 0xFFU) * OverlapX;
+        SumAlpha += ((Pixel >> 24) & 0xFFU) * OverlapX;
+    }
+
+    return (((SumAlpha + HalfWeight) / SrcW) << 24) |
+        (((SumRed + HalfWeight) / SrcW) << 16) |
+        (((SumGreen + HalfWeight) / SrcW) << 8) |
+        ((SumBlue + HalfWeight) / SrcW);
 }
 
 // Freestanding integer pixel-coverage scaler for BGRA32 framebuffers.
@@ -769,10 +819,10 @@ static MO_VOID MoRvStretchFramebufferBgra32(
     MO_UINT32 SrcH = 0U;
     MO_UINT32 DstY = 0U;
 
-    if (Destination == nullptr ||
-        Source == nullptr ||
-        Destination->Base == nullptr ||
-        Source->Base == nullptr ||
+    if (Destination == MO_NULL ||
+        Source == MO_NULL ||
+        Destination->Base == MO_NULL ||
+        Source->Base == MO_NULL ||
         Destination->Size.Width <= 0 ||
         Destination->Size.Height <= 0 ||
         Source->Size.Width <= 0 ||
@@ -786,6 +836,106 @@ static MO_VOID MoRvStretchFramebufferBgra32(
     SrcW = (MO_UINT32)Source->Size.Width;
     SrcH = (MO_UINT32)Source->Size.Height;
 
+    if (SrcW <= DstW && SrcH <= DstH)
+    {
+        for (DstY = 0U; DstY < DstH; ++DstY)
+        {
+            MO_UINT32 SpanY0 = DstY * SrcH;
+            MO_UINT32 SpanY1 = SpanY0 + SrcH;
+            MO_UINT32 SrcY0 = SpanY0 / DstH;
+            MO_UINT32 SrcY1 = (SpanY1 - 1U) / DstH;
+            PMO_UINT32 DstRow = (PMO_UINT32)(
+                (PMO_UINT8)Destination->Base + DstY * Destination->Pitch);
+            const MO_UINT32* SrcRow0 = (const MO_UINT32*)(
+                (const MO_UINT8*)Source->Base + SrcY0 * Source->Pitch);
+            const MO_UINT32* SrcRow1 = (const MO_UINT32*)(
+                (const MO_UINT8*)Source->Base + SrcY1 * Source->Pitch);
+            MO_UINT32 WeightY0 = SrcH;
+            MO_UINT32 WeightY1 = 0U;
+            MO_UINT32 DstX = 0U;
+
+            if (SrcY0 != SrcY1)
+            {
+                MO_UINT32 BoundaryY = (SrcY0 + 1U) * DstH;
+                WeightY0 = BoundaryY - SpanY0;
+                WeightY1 = SpanY1 - BoundaryY;
+            }
+
+            if (SrcW == DstW)
+            {
+                if (WeightY1 == 0U)
+                {
+                    for (DstX = 0U; DstX < DstW; ++DstX)
+                    {
+                        DstRow[DstX] = SrcRow0[DstX];
+                    }
+                }
+                else
+                {
+                    for (DstX = 0U; DstX < DstW; ++DstX)
+                    {
+                        DstRow[DstX] = MoRvBlendPixelsBgra32(
+                            SrcRow0[DstX],
+                            WeightY0,
+                            SrcRow1[DstX],
+                            WeightY1,
+                            SrcH);
+                    }
+                }
+                continue;
+            }
+
+            for (DstX = 0U; DstX < DstW; ++DstX)
+            {
+                MO_UINT32 SpanX0 = DstX * SrcW;
+                MO_UINT32 SpanX1 = SpanX0 + SrcW;
+                MO_UINT32 SrcX0 = SpanX0 / DstW;
+                MO_UINT32 SrcX1 = (SpanX1 - 1U) / DstW;
+                MO_UINT32 TopPixel = SrcRow0[SrcX0];
+
+                if (SrcX0 != SrcX1)
+                {
+                    MO_UINT32 BoundaryX = (SrcX0 + 1U) * DstW;
+                    MO_UINT32 WeightX0 = BoundaryX - SpanX0;
+                    MO_UINT32 WeightX1 = SpanX1 - BoundaryX;
+                    TopPixel = MoRvBlendPixelsBgra32(
+                        SrcRow0[SrcX0],
+                        WeightX0,
+                        SrcRow0[SrcX1],
+                        WeightX1,
+                        SrcW);
+                    if (WeightY1 != 0U)
+                    {
+                        MO_UINT32 BottomPixel = MoRvBlendPixelsBgra32(
+                            SrcRow1[SrcX0],
+                            WeightX0,
+                            SrcRow1[SrcX1],
+                            WeightX1,
+                            SrcW);
+                        TopPixel = MoRvBlendPixelsBgra32(
+                            TopPixel,
+                            WeightY0,
+                            BottomPixel,
+                            WeightY1,
+                            SrcH);
+                    }
+                }
+                else if (WeightY1 != 0U)
+                {
+                    TopPixel = MoRvBlendPixelsBgra32(
+                        TopPixel,
+                        WeightY0,
+                        SrcRow1[SrcX0],
+                        WeightY1,
+                        SrcH);
+                }
+
+                DstRow[DstX] = TopPixel;
+            }
+        }
+        return;
+    }
+
     for (DstY = 0U; DstY < DstH; ++DstY)
     {
         MO_UINT32 SpanY0 = DstY * SrcH;
@@ -794,44 +944,8 @@ static MO_VOID MoRvStretchFramebufferBgra32(
         MO_UINT32 SrcY1 = (SpanY1 - 1U) / DstH;
         PMO_UINT32 DstRow = (PMO_UINT32)(
             (PMO_UINT8)Destination->Base + DstY * Destination->Pitch);
-        const MO_UINT32* SrcRow0 = (const MO_UINT32*)(
-            (const MO_UINT8*)Source->Base + SrcY0 * Source->Pitch);
-        const MO_UINT32* SrcRow1 = (const MO_UINT32*)(
-            (const MO_UINT8*)Source->Base + SrcY1 * Source->Pitch);
-        MO_UINT32 WeightY0 = DstH;
-        MO_UINT32 WeightY1 = 0U;
+        MO_UINT32 HalfWeightY = SrcH >> 1;
         MO_UINT32 DstX = 0U;
-
-        if (SrcY0 != SrcY1)
-        {
-            MO_UINT32 BoundaryY = (SrcY0 + 1U) * DstH;
-            WeightY0 = BoundaryY - SpanY0;
-            WeightY1 = SpanY1 - BoundaryY;
-        }
-
-        if (SrcW == DstW)
-        {
-            if (WeightY1 == 0U)
-            {
-                for (DstX = 0U; DstX < DstW; ++DstX)
-                {
-                    DstRow[DstX] = SrcRow0[DstX];
-                }
-            }
-            else
-            {
-                for (DstX = 0U; DstX < DstW; ++DstX)
-                {
-                    DstRow[DstX] = MoRvBlendPixelsBgra32(
-                        SrcRow0[DstX],
-                        WeightY0,
-                        SrcRow1[DstX],
-                        WeightY1,
-                        DstH);
-                }
-            }
-            continue;
-        }
 
         for (DstX = 0U; DstX < DstW; ++DstX)
         {
@@ -839,46 +953,58 @@ static MO_VOID MoRvStretchFramebufferBgra32(
             MO_UINT32 SpanX1 = SpanX0 + SrcW;
             MO_UINT32 SrcX0 = SpanX0 / DstW;
             MO_UINT32 SrcX1 = (SpanX1 - 1U) / DstW;
-            MO_UINT32 TopPixel = SrcRow0[SrcX0];
 
-            if (SrcX0 != SrcX1)
+            if (SrcY0 == SrcY1)
             {
-                MO_UINT32 BoundaryX = (SrcX0 + 1U) * DstW;
-                MO_UINT32 WeightX0 = BoundaryX - SpanX0;
-                MO_UINT32 WeightX1 = SpanX1 - BoundaryX;
-                TopPixel = MoRvBlendPixelsBgra32(
-                    SrcRow0[SrcX0],
-                    WeightX0,
-                    SrcRow0[SrcX1],
-                    WeightX1,
-                    DstW);
-                if (WeightY1 != 0U)
+                const MO_UINT32* SrcRow = (const MO_UINT32*)(
+                    (const MO_UINT8*)Source->Base + SrcY0 * Source->Pitch);
+                DstRow[DstX] = MoRvSampleRowSpanBgra32(
+                    SrcRow,
+                    SrcW,
+                    DstW,
+                    SpanX0,
+                    SpanX1,
+                    SrcX0,
+                    SrcX1);
+            }
+            else
+            {
+                MO_UINT32 SumBlue = 0U;
+                MO_UINT32 SumGreen = 0U;
+                MO_UINT32 SumRed = 0U;
+                MO_UINT32 SumAlpha = 0U;
+                MO_UINT32 SrcY = 0U;
+
+                for (SrcY = SrcY0; SrcY <= SrcY1; ++SrcY)
                 {
-                    MO_UINT32 BottomPixel = MoRvBlendPixelsBgra32(
-                        SrcRow1[SrcX0],
-                        WeightX0,
-                        SrcRow1[SrcX1],
-                        WeightX1,
-                        DstW);
-                    TopPixel = MoRvBlendPixelsBgra32(
-                        TopPixel,
-                        WeightY0,
-                        BottomPixel,
-                        WeightY1,
-                        DstH);
-                }
-            }
-            else if (WeightY1 != 0U)
-            {
-                TopPixel = MoRvBlendPixelsBgra32(
-                    TopPixel,
-                    WeightY0,
-                    SrcRow1[SrcX0],
-                    WeightY1,
-                    DstH);
-            }
+                    MO_UINT32 CellY0 = SrcY * DstH;
+                    MO_UINT32 CellY1 = CellY0 + DstH;
+                    MO_UINT32 StartY = (CellY0 > SpanY0) ? CellY0 : SpanY0;
+                    MO_UINT32 EndY = (CellY1 < SpanY1) ? CellY1 : SpanY1;
+                    MO_UINT32 OverlapY = EndY - StartY;
+                    const MO_UINT32* SrcRow = (const MO_UINT32*)(
+                        (const MO_UINT8*)Source->Base + SrcY * Source->Pitch);
+                    MO_UINT32 RowPixel = MoRvSampleRowSpanBgra32(
+                        SrcRow,
+                        SrcW,
+                        DstW,
+                        SpanX0,
+                        SpanX1,
+                        SrcX0,
+                        SrcX1);
 
-            DstRow[DstX] = TopPixel;
+                    SumBlue += (RowPixel & 0xFFU) * OverlapY;
+                    SumGreen += ((RowPixel >> 8) & 0xFFU) * OverlapY;
+                    SumRed += ((RowPixel >> 16) & 0xFFU) * OverlapY;
+                    SumAlpha += ((RowPixel >> 24) & 0xFFU) * OverlapY;
+                }
+
+                DstRow[DstX] =
+                    (((SumAlpha + HalfWeightY) / SrcH) << 24) |
+                    (((SumRed + HalfWeightY) / SrcH) << 16) |
+                    (((SumGreen + HalfWeightY) / SrcH) << 8) |
+                    ((SumBlue + HalfWeightY) / SrcH);
+            }
         }
     }
 }
