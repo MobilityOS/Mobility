@@ -30,6 +30,7 @@
     <ClInclude Include="Mobility.BitmapFont.LaffStd.h" />
     <ClInclude Include="Mobility.Graphics.Core.h" />
     <ClInclude Include="Mobility.Platform.x64.h" />
+    <ClInclude Include="Mobility.Specification.ExFat.h" />
     <ClInclude Include="Mobility.Unicode.Core.h" />
   </ItemGroup>
   <ItemGroup>
